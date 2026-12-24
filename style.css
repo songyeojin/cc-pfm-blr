@@ -334,6 +334,26 @@ mark { background: #fff1a8; color: inherit; border-radius: 3px; padding: 0 1px; 
 .stsel button[aria-pressed="true"][data-st="보류"] { background: #bf593c; color: #fff; }
 .stsel button[aria-pressed="true"][data-st="완료"] { background: #2b806c; color: #fff; }
 .stsel button[aria-pressed="true"][data-st="제외"] { background: #e3e7e9; color: #4f5d68; }
+/* 런칭 전 물량 배정: 컬러별 재고 + 비율 입력 */
+.chip.col-blue { background: #2563eb; color: #fff; }
+.chip.col-pink { background: #ec4899; color: #fff; }
+.tbl.alloc th[scope="row"] { white-space: nowrap; }
+.tbl.alloc th[scope="row"] .chip { margin-left: 4px; height: 22px; padding: 0 9px; font-size: 12px; }
+.tbl.alloc th[scope="row"] small { display: block; font-size: 11.5px; font-weight: 500; color: var(--muted); }
+.tbl.alloc tr.ratio > * { background: #fffbea; }
+.tbl.alloc tr.ratio > td.alert { background: #fce7df; }
+.tbl.alloc input {
+  width: 100%; min-width: 48px; max-width: 92px; padding: 5px 7px; border: 1px solid #d6cfae; border-radius: 6px;
+  background: #fff; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600;
+}
+.tbl.alloc input:focus { outline: 2px solid #233b50; outline-offset: 0; border-color: transparent; }
+.tbl.alloc input.bad { border-color: var(--warn); background: var(--warn-bg); }
+.tbl.alloc input:disabled { opacity: .55; cursor: not-allowed; }
+.tbl.alloc .pct { display: inline-flex; align-items: center; gap: 3px; justify-content: flex-end; }
+.tbl.alloc .pct i { font-style: normal; color: var(--muted); font-size: 12.5px; }
+.tbl.alloc td.res { white-space: nowrap; }
+.alloc-msg { margin: 8px 2px 0; font-size: 13px; color: var(--muted); }
+.alloc-msg b { color: var(--ink2); font-weight: 600; }
 /* 저장 상태 (머리 줄) */
 .meta .sync { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 600; }
 .meta .sync::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #b6b2aa; }

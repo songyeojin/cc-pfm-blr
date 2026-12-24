@@ -2,7 +2,7 @@
    내용은 이 파일이나 저장소에 없고, 비밀번호를 아는 사람의 브라우저 안에서만 풀립니다. */
 
 const ITER = 600000;            // 비밀번호 → 열쇠 변환 반복 횟수 (tools/encrypt.mjs 와 같아야 함)
-const DATA_URL = "data.bin?v=5";
+const DATA_URL = "data.bin?v=6";
 const PASS_KEY = "report-pass";
 
 const $ = (id) => document.getElementById(id);
@@ -118,7 +118,12 @@ const rate = (done, total) => (total ? Math.round((done / total) * 100) + "%" : 
    시트에는 쓰지 않습니다. 스크립트가 아직 이 기능을 모르면 이 기기에만 저장합니다. ── */
 const LOCAL_STATUS_KEY = "report-status";
 // mode: wait(불러오는 중) | shared(모두에게 저장) | local(이 기기에만) | offline(연결 안 됨)
-const SYNC = { mode: "wait", pending: 0, chain: Promise.resolve(), launchTimer: null, launchWait: false, told: false };
+const SYNC = { mode: "wait", pending: 0, chain: Promise.resolve(), launchTimer: null, launchWait: false, told: false, canSet: false };
+// 입력 칸 값 (재고, 배정 비율 등): 스크립트 버전 4부터 모두에게 저장, 그 전에는 이 기기에만
+const VALUES_KEY = "report-values";
+let VALS = {};
+const localValues = () => { try { return JSON.parse(localStorage.getItem(VALUES_KEY) || "{}") || {}; } catch (e) { return {}; } };
+const sameObj = (a, b) => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => a[k] === b[k]);
 const MODE_LABEL = { wait: "불러오는 중…", shared: "모두와 같이 보는 중", local: "이 기기에만 저장 중", offline: "연결 안 됨" };
 const canEdit = () => SYNC.mode === "shared" || SYNC.mode === "local";
 const launchNote = () => ({ shared: "바꾸면 모두에게 저장됩니다", local: "이 기기에만 저장됩니다", offline: "연결이 안 돼서 지금은 바꿀 수 없어요", wait: "불러오는 중…" }[SYNC.mode]);
@@ -144,7 +149,10 @@ function applyState(state) {
   const L = state.launch === null || state.launch === undefined ? dnum(D.launch) : dnum(state.launch);
   const launch = L !== LAUNCH;
   LAUNCH = L;
-  return { status, launch };
+  const vals = SYNC.mode === "shared" && SYNC.canSet ? Object.assign({}, state.values || {}) : localValues();
+  const values = !sameObj(vals, VALS);
+  VALS = vals;
+  return { status, launch, values };
 }
 function setMode(m) {
   SYNC.mode = m;
@@ -153,6 +161,8 @@ function setMode(m) {
   const msg = $("launchMsg"), inp = $("launchInput");
   if (msg) msg.textContent = launchNote();
   if (inp) inp.disabled = !canEdit();
+  document.querySelectorAll("[data-inv]").forEach((el) => (el.disabled = !canEdit()));
+  if ($("allocSave")) $("allocSave").textContent = valuesNote();
   if (m === "local" && !SYNC.told) { SYNC.told = true; toast("저장 기능이 연결되기 전이라, 바꾼 내용은 이 기기에만 저장돼요"); }
 }
 async function pull() {
@@ -161,7 +171,12 @@ async function pull() {
   try {
     const r = await api({ action: "report-get" });
     if (SYNC.pending) return;
-    if (r && r.ok && r.state) { if (SYNC.mode !== "shared") setMode("shared"); rerender(applyState(r.state)); }
+    if (r && r.ok && r.state) {
+      SYNC.canSet = +r.version >= 4;
+      if (SYNC.mode !== "shared") setMode("shared");
+      else if ($("allocSave")) $("allocSave").textContent = valuesNote();
+      rerender(applyState(r.state));
+    }
     else if (SYNC.mode === "wait" || SYNC.mode === "offline") { setMode("local"); rerender(applyState(localState())); } // 스크립트가 옛 버전이거나 키가 다름
   } catch (e) {
     if (SYNC.mode === "wait") setMode("offline");
@@ -208,6 +223,29 @@ function saveLaunch() {
     SYNC.launchWait = false; SYNC.pending--;
     done.then((ok) => toast(ok ? "런칭일을 저장했어요" : "런칭일을 저장하지 못했어요. 다시 넣어 주세요", !ok));
   }, 700);
+}
+// 입력 칸 값 저장: 치는 동안은 0.8초 기다렸다가, 칸을 벗어나면 바로
+const valTimers = {};
+const valuesShared = () => SYNC.mode === "shared" && SYNC.canSet;
+const valuesNote = () => (valuesShared() ? "입력하면 모두에게 저장돼요." : SYNC.mode === "shared" ? "재고·비율은 저장 스크립트를 새 버전으로 바꾸기 전까지 이 기기에만 저장돼요." : SYNC.mode === "local" ? "이 기기에만 저장돼요." : "");
+function saveValue(name) {
+  if (!valuesShared()) {
+    const all = localValues();
+    all[name] = VALS[name];
+    localStorage.setItem(VALUES_KEY, JSON.stringify(all));
+    return;
+  }
+  if (valTimers[name]) clearTimeout(valTimers[name]);
+  else SYNC.pending++; // 치는 동안 불러오기가 덮어쓰지 않게
+  valTimers[name] = setTimeout(() => flushValue(name), 800);
+}
+function flushValue(name) {
+  if (!valTimers[name]) return;
+  clearTimeout(valTimers[name]);
+  delete valTimers[name];
+  const done = write({ action: "report-set", name, value: VALS[name] });
+  SYNC.pending--;
+  done.then((ok) => toast(ok ? "저장했어요" : "저장하지 못했어요. 인터넷 연결을 확인하고 다시 넣어 주세요", !ok));
 }
 function toast(msg, bad) {
   let el = $("toast");
@@ -301,7 +339,8 @@ function start(data) {
 
 // 저장된 값을 불러온 뒤: 지금 보고 있는 탭만 다시 그림 (입력 중인 칸은 그대로)
 function rerender(ch) {
-  if (!ch || (!ch.status && !ch.launch) || !curTab) return;
+  if (!ch || (!ch.status && !ch.launch && !ch.values) || !curTab) return;
+  if ($("allocTable")) refreshAlloc();
   $("metaLaunch").textContent = dyn("launchShow").v;
   if (curTab.id === "tasks") ch.launch ? renderStage() : refreshRows();
   else if (curTab.id === "gantt") refreshGantt();
@@ -428,11 +467,116 @@ function kpisBlock(b) {
   return `<section class="block">${b.title ? `<h3>${esc(b.title)}</h3>` : ""}<div class="kpis">${b.items.map(kpiCard).join("")}</div>
     ${b.link ? `<button type="button" class="golaunch">${esc(b.link)} →</button>` : ""}</section>`;
 }
-function blockHTML(b) { return b.type === "table" ? tableBlock(b) : b.type === "notes" ? notesBlock(b) : b.type === "kpis" ? kpisBlock(b) : ""; }
+/* ── 런칭 전 물량 배정 (제품 점검): 컬러별 누적 입고 + 배정 비율 → 수량
+   엑셀 수식 그대로: 판매 가능 I = 누적 입고 − (불량~사은품), 미배정 K = 판매 가능 − 판매 배정, 점검 결과 L 단계 문구.
+   비율은 누적 입고 대비 %. 소수점 아래는 버리고, 비율 합이 100%면 남는 자투리는 판매 배정에 넣음 ── */
+const A_COLS = "BCDEFGHIJKL".split("");      // 엑셀 열 (품목 ~ 점검 결과)
+const A_PCT = ["D", "E", "F", "G", "H", "J"]; // 비율로 채우는 칸: 불량/격리, 촬영용, 체험용, 교환용, 사은품, 판매 배정
+const A_LESS = ["D", "E", "F", "G", "H"];     // 판매 가능에서 빼는 칸
+const filled = (v) => v !== undefined && v !== null && String(v).trim() !== "";
+const pctOk = (v) => !filled(v) || (/^\d+(\.\d+)?$/.test(String(v).trim()) && +v <= 100);
+const stockOk = (v) => !filled(v) || /^\d+$/.test(String(v).trim());
+const allocDef = () => D.tabs.find((t) => t.id === "product")?.blocks.find((b) => b.type === "alloc");
+function invDefault(name) {
+  const m = /^inv:stock:(.+)$/.exec(name), c = m && allocDef()?.colors.find((x) => x.key === m[1]);
+  return c ? String(c.stock) : "";
+}
+const invVal = (name) => (name in VALS ? VALS[name] : invDefault(name));
+const pctOf = (k) => invVal("inv:pct:" + k.toLowerCase());
+// 엑셀 L8
+const allocResult = (q) => (q.I === null ? "입고 내역 입력" : q.I < 0 ? "차감량 확인" : q.J === null ? "배정 수량 입력" : q.K < 0 ? "초과 배정" : q.I === 0 ? "판매 재고 없음" : q.K === 0 ? "배정 완료" : "잔량 확인");
+function allocFinish(q) {
+  q.I = ["C", ...A_LESS].every((k) => q[k] !== null) ? q.C - A_LESS.reduce((a, k) => a + q[k], 0) : null; // 엑셀 I8
+  q.K = q.I !== null && q.J !== null ? q.I - q.J : null; // 엑셀 K8
+  q.L = allocResult(q);
+  return q;
+}
+function allocRows() {
+  const b = allocDef();
+  const P = Object.fromEntries(A_PCT.map((k) => [k, pctOf(k)]));
+  const pOk = (k) => filled(P[k]) && pctOk(P[k]);
+  const full = A_PCT.every(pOk) && Math.abs(A_PCT.reduce((a, k) => a + +P[k], 0) - 100) < 1e-9;
+  const rows = b.colors.map((c) => {
+    const s = invVal("inv:stock:" + c.key);
+    const q = { C: filled(s) && stockOk(s) ? +s : null };
+    A_PCT.forEach((k) => (q[k] = q.C !== null && pOk(k) ? Math.floor((q.C * +P[k]) / 100 + 1e-9) : null));
+    allocFinish(q);
+    if (full && q.I !== null && q.I >= 0) { q.J = q.I; allocFinish(q); } // 비율 합 100% → 자투리까지 판매 배정
+    return { key: c.key, q };
+  });
+  const sum = (k) => (rows.every((r) => r.q[k] !== null) ? rows.reduce((a, r) => a + r.q[k], 0) : null);
+  const tq = { C: sum("C") };
+  A_PCT.forEach((k) => (tq[k] = sum(k)));
+  rows.push({ key: "total", q: allocFinish(tq) });
+  // 비율 줄: 판매 가능 % = 100 − (불량~사은품), 미배정 % = 100 − 전체
+  const less = A_LESS.every(pOk) ? 100 - A_LESS.reduce((a, k) => a + +P[k], 0) : null;
+  const left = A_PCT.every(pOk) ? 100 - A_PCT.reduce((a, k) => a + +P[k], 0) : null;
+  const bad = A_PCT.some((k) => !pctOk(P[k]));
+  const hint = bad ? "0~100 사이 숫자로 넣어 주세요" : left !== null && left < 0 ? "비율 합이 100%를 넘어요" : left !== null ? `비율 합 ${+(100 - left).toFixed(2)}%` : "비율을 넣으면 수량이 채워져요";
+  return { rows, ratio: { I: less, K: left, hint, warn: bad || (left !== null && left < 0) || (less !== null && less < 0) } };
+}
+const nfmt = (n) => (n === null ? '<span class="empty">–</span>' : esc(n.toLocaleString("ko-KR")));
+const pfmt = (n) => (n === null ? '<span class="empty">–</span>' : esc(+n.toFixed(2) + "%"));
+function allocBlock(b) {
+  const dis = canEdit() ? "" : " disabled";
+  const inp = (name, mode, label) => `<input type="text" inputmode="${mode}" autocomplete="off" data-inv="${name}" value="${esc(invVal("inv:" + name))}" aria-label="${esc(label)}"${dis}>`;
+  const cells = (from) => A_COLS.slice(from).map((k) => `<td class="${k === "L" ? "res" : "num"}" data-k="${k}"></td>`).join(""); // 1: 누적 입고부터, 2: 불량부터
+  return `<section class="block alloc">${b.title ? `<h3>${esc(b.title)}</h3>` : ""}
+    <div class="tbl-wrap"><table class="tbl alloc" id="allocTable">
+      <thead><tr>${b.columns.map((c, i) => `<th class="${i > 0 && i < 10 ? "num" : ""}">${esc(c)}</th>`).join("")}</tr></thead>
+      <tbody>
+        <tr class="ratio" data-row="ratio"><th scope="row">배정 비율<small>누적 입고 대비 %</small></th><td class="num muted">100%</td>
+          ${A_COLS.slice(2).map((k, i) => A_PCT.includes(k)
+            ? `<td class="num"><span class="pct">${inp("pct:" + k.toLowerCase(), "decimal", b.columns[i + 2] + " 비율(%)")}<i>%</i></span></td>`
+            : `<td class="${k === "L" ? "res" : "num"}" data-k="${k}"></td>`).join("")}</tr>
+        ${b.colors.map((c) => `<tr data-row="${c.key}"><th scope="row">${esc(b.item)} <span class="chip col-${esc(c.key)}">${esc(c.name)}</span></th>
+          <td class="num">${inp("stock:" + c.key, "numeric", `${b.item} ${c.name} 누적 입고`)}</td>${cells(2)}</tr>`).join("")}
+      </tbody>
+      <tfoot><tr class="total" data-row="total"><th scope="row">합계</th>${cells(1)}</tr></tfoot>
+    </table></div>
+    <p class="alloc-msg">비율은 누적 입고 기준이에요. 소수점 아래는 버리고, 비율 합이 100%면 남는 수량은 판매 배정에 넣어요. <b id="allocSave">${esc(valuesNote())}</b></p>
+    ${notesBlock({ items: b.notes })}</section>`;
+}
+// 계산 칸만 다시 채움 (입력 중인 칸은 건드리지 않음)
+function refreshAlloc() {
+  const t = $("allocTable");
+  if (!t) return;
+  const { rows, ratio } = allocRows();
+  rows.forEach(({ key, q }) => t.querySelectorAll(`tr[data-row="${key}"] td[data-k]`).forEach((td) => {
+    const k = td.dataset.k;
+    td.innerHTML = k === "L" ? esc(q.L) : nfmt(q[k]);
+    td.classList.toggle("alert", (k === "I" && q.I !== null && q.I < 0) || ((k === "K" || k === "L") && (q.L === "초과 배정" || q.L === "차감량 확인"))); // 엑셀 조건부 서식
+  }));
+  t.querySelectorAll('tr[data-row="ratio"] td[data-k]').forEach((td) => {
+    const k = td.dataset.k;
+    td.innerHTML = k === "L" ? esc(ratio.hint) : pfmt(ratio[k]);
+    td.classList.toggle("alert", ratio.warn && (k === "L" || (ratio[k] !== null && ratio[k] < 0)));
+  });
+  t.querySelectorAll("[data-inv]").forEach((el) => {
+    if (document.activeElement === el) return;
+    el.value = invVal("inv:" + el.dataset.inv);
+    el.classList.remove("bad");
+  });
+}
+function onInv(el, final) {
+  if (!canEdit()) return;
+  const name = "inv:" + el.dataset.inv, isPct = name.startsWith("inv:pct:");
+  const v = el.value.replace(/[,\s%]/g, "");
+  const good = isPct ? pctOk(v) : stockOk(v);
+  el.classList.toggle("bad", !good);
+  if (!good) { if (final) toast(isPct ? "비율은 0~100 사이 숫자로 넣어 주세요" : "재고는 0 이상의 정수로 넣어 주세요", true); return; }
+  if (invVal(name) !== v) { VALS[name] = v; refreshAlloc(); saveValue(name); }
+  if (final) flushValue(name);
+}
+$("view").addEventListener("input", (e) => { const el = e.target.closest("[data-inv]"); if (el) onInv(el, false); });
+$("view").addEventListener("change", (e) => { const el = e.target.closest("[data-inv]"); if (el) onInv(el, true); });
+
+function blockHTML(b) { return b.type === "table" ? tableBlock(b) : b.type === "notes" ? notesBlock(b) : b.type === "kpis" ? kpisBlock(b) : b.type === "alloc" ? allocBlock(b) : ""; }
 function blocksHTML(blocks) { return blocks.map(blockHTML).join(""); }
 let curTab = null;
 function renderBlocksTab(tab, el) {
   el.innerHTML = (tab.blocks || []).map((b, i) => `<div class="blk" data-i="${i}">${blockHTML(b)}</div>`).join("");
+  refreshAlloc();
 }
 // 런칭일을 바꾸면: 입력칸은 그대로 두고 나머지 숫자·표만 다시 계산
 function refreshLive() {
