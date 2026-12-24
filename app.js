@@ -111,6 +111,9 @@ function start(data) {
     const b = e.target.closest(".tab");
     if (b) go(b.dataset.tab);
   });
+  const setBarH = () => document.documentElement.style.setProperty("--tabbar-h", document.querySelector(".tabbar").offsetHeight + "px");
+  setBarH();
+  window.addEventListener("resize", setBarH);
   window.addEventListener("hashchange", () => show(location.hash.slice(1)));
   show(location.hash.slice(1));
 }
@@ -179,23 +182,23 @@ function renderBlocksTab(tab, el) { el.innerHTML = blocksHTML(tab.blocks || []);
 const stageList = () => uniq(D.tasks.map((t) => t.stage)).sort();
 // 엑셀 열 순서 그대로 (시작일·마감일·일정 칸은 런칭일 미정이라 엑셀에서도 비어 있어 뺌)
 const TCOLS = [
-  { k: "part", t: "부문", w: 92, f: "sel" },
-  { k: "sub", t: "세부 분류", w: 104, f: "sel" },
-  { k: "item", t: "실행 항목", w: 250, nw: 170, f: "text", sticky: true },
-  { k: "sw", t: "착수 주", w: 84, f: "sel", num: true },
-  { k: "ew", t: "마감 주", w: 84, f: "sel", num: true },
-  { k: "status", t: "상태", w: 78, f: "sel" },
-  { k: "owner", t: "담당", w: 90, f: "sel" },
-  { k: "sd", t: "시작 D", w: 78, f: "sel", num: true },
-  { k: "ed", t: "마감 D", w: 78, f: "sel", num: true },
-  { k: "prio", t: "우선도", w: 78, f: "sel" },
-  { k: "channel", t: "채널 / 유형", w: 112, f: "sel" },
-  { k: "done", t: "완료 기준", w: 320, nw: 260, f: "text" },
-  { k: "memo", t: "메모 / 증빙", w: 180, f: "text" },
-  { k: "stage", t: "런칭 단계", w: 126, f: "sel", allOnly: true },
-  { k: "kind", t: "반영 구분", w: 90, f: "sel" },
-  { k: "ref", t: "참고 행", w: 84, f: "has" },
-  { k: "orig", t: "원본 상태", w: 104, f: "sel" },
+  { k: "part", t: "부문", w: 62, f: "sel" },
+  { k: "sub", t: "세부 분류", w: 70, f: "sel" },
+  { k: "item", t: "실행 항목", w: 160, f: "text", sticky: true },
+  { k: "sw", t: "착수 주", w: 58, f: "sel", num: true },
+  { k: "ew", t: "마감 주", w: 58, f: "sel", num: true },
+  { k: "status", t: "상태", w: 54, f: "sel" },
+  { k: "owner", t: "담당", w: 62, f: "sel" },
+  { k: "sd", t: "시작 D", w: 56, f: "sel", num: true },
+  { k: "ed", t: "마감 D", w: 56, f: "sel", num: true },
+  { k: "prio", t: "우선도", w: 56, f: "sel" },
+  { k: "channel", t: "채널 / 유형", w: 72, f: "sel" },
+  { k: "done", t: "완료 기준", w: 196, f: "text" },
+  { k: "memo", t: "메모 / 증빙", w: 94, f: "text" },
+  { k: "stage", t: "런칭 단계", w: 84, f: "sel", allOnly: true },
+  { k: "kind", t: "반영 구분", w: 60, f: "sel" },
+  { k: "ref", t: "참고 행", w: 56, f: "has" },
+  { k: "orig", t: "원본 상태", w: 62, f: "sel" },
 ];
 const TCOL = Object.fromEntries(TCOLS.map((c) => [c.k, c]));
 const EMPTY = "∅";
@@ -273,9 +276,8 @@ function visibleCols() { return TCOLS.filter((c) => !c.allOnly || !F.tasks.stage
 function renderStage() {
   const f = F.tasks;
   const scope = D.tasks.filter((t) => !f.stage || t.stage === f.stage);
-  const narrow = matchMedia("(max-width: 720px)").matches;
   const cols = visibleCols();
-  const width = cols.reduce((a, c) => a + ((narrow && c.nw) || c.w), 0);
+  const width = cols.reduce((a, c) => a + c.w, 0);
   const opts = (c) => {
     if (c.f === "has") return ["있음", "없음"].map((v) => [v, v]);
     let vals = uniq(scope.map((t) => String(t[c.k] ?? "")));
@@ -290,8 +292,8 @@ function renderStage() {
     ? `<input type="search" data-col="${c.k}" placeholder="검색" aria-label="${esc(c.t)} 검색" value="${esc(f.cols[c.k] || "")}">`
     : `<select data-col="${c.k}" aria-label="${esc(c.t)} 거르기"><option value="">전체</option>${opts(c).map(([v, t]) =>
         `<option value="${esc(v)}"${v === f.cols[c.k] ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
-  $("tList").innerHTML = `<div class="ttable" id="tTable"><table style="width:${width}px">
-      <colgroup>${cols.map((c) => `<col style="width:${(narrow && c.nw) || c.w}px">`).join("")}</colgroup>
+  $("tList").innerHTML = `<div class="ttable" id="tTable"><table style="--minw:${width}px">
+      <colgroup>${cols.map((c) => `<col style="width:${((c.w / width) * 100).toFixed(2)}%">`).join("")}</colgroup>
       <thead><tr>${cols.map((c) => `<th class="c-${c.k}${c.sticky ? " stick" : ""}${f.cols[c.k] ? " on" : ""}" scope="col"><div class="th-t">${esc(c.t)}</div>${control(c)}</th>`).join("")}</tr></thead>
       <tbody id="tBody"></tbody>
     </table></div>`;
@@ -337,8 +339,8 @@ function refreshRows() {
       case "prio": return chip(v, PRIO_CLS[v]);
       case "kind": return v === "기존" ? `<span class="muted">${esc(v)}</span>` : chip(v, KIND_CLS[v]);
       case "orig": return chip(v, STATUS_CLS[v] || "");
-      case "ref": return t.refRow ? `<button type="button" class="ref" data-row="${t.refRow}" title="플랜 대조 ${esc(v)}행 보기">${esc(v)} ↗</button>` : esc(v);
-      case "done": return mark(v, q("done"));
+      case "ref": return t.refRow ? `<button type="button" class="ref" data-row="${t.refRow}" title="플랜 대조 ${esc(v)}행 보기">${esc(v)}</button>` : esc(v);
+      case "done": return mark(v.replace(/\s*\n\s*/g, " "), q("done"));
       case "memo": return rich(v);
       default: return esc(v);
     }
