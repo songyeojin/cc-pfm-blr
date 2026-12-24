@@ -2,7 +2,7 @@
    내용은 이 파일이나 저장소에 없고, 비밀번호를 아는 사람의 브라우저 안에서만 풀립니다. */
 
 const ITER = 600000;            // 비밀번호 → 열쇠 변환 반복 횟수 (tools/encrypt.mjs 와 같아야 함)
-const DATA_URL = "data.bin?v=2";
+const DATA_URL = "data.bin?v=3";
 const PASS_KEY = "report-pass";
 
 const $ = (id) => document.getElementById(id);
@@ -127,7 +127,7 @@ function show(id) {
   const v = $("view");
   v.dataset.tab = tab.id;
   const head = `<div class="tab-head"><h2>${esc(tab.title && tab.title !== D.title ? tab.title : tab.name)}</h2></div>`;
-  const R = { overview: renderOverview, tasks: renderTasks, gantt: renderGantt, partners: renderPartners, plan: renderPlan };
+  const R = { tasks: renderTasks, gantt: renderGantt, partners: renderPartners, plan: renderPlan };
   v.innerHTML = head + `<div id="tabBody"></div>`;
   (R[tab.id] || renderBlocksTab)(tab, $("tabBody"));
 }
@@ -164,28 +164,12 @@ function notesBlock(b) {
 }
 function kpisBlock(b) {
   return `<section class="block">${b.title ? `<h3>${esc(b.title)}</h3>` : ""}<div class="kpis">${b.items.map((k) =>
-    `<div class="kpi"><span class="kpi-label">${esc(k.label)}</span><b class="kpi-value">${esc(fmt(k.value))}</b>${k.sub ? `<span class="kpi-sub">${esc(k.sub)}</span>` : ""}</div>`).join("")}</div></section>`;
+    `<div class="kpi"><span class="kpi-label">${esc(k.label)}</span><b class="kpi-value${String(k.value).length > 10 ? " long" : ""}">${k.value === "" ? '<span class="empty">–</span>' : esc(fmt(k.value))}</b>${k.sub ? `<span class="kpi-sub">${esc(k.sub)}</span>` : ""}</div>`).join("")}</div></section>`;
 }
 function blocksHTML(blocks) {
   return blocks.map((b) => (b.type === "table" ? tableBlock(b) : b.type === "notes" ? notesBlock(b) : b.type === "kpis" ? kpisBlock(b) : "")).join("");
 }
 function renderBlocksTab(tab, el) { el.innerHTML = blocksHTML(tab.blocks || []); }
-
-function renderOverview(tab, el) {
-  const live = D.tasks.filter((t) => t.status !== "제외");
-  const done = live.filter((t) => t.status === "완료").length;
-  const core = live.filter((t) => t.prio === "핵심").length;
-  const kpis = {
-    type: "kpis", items: [
-      { label: "런칭일", value: D.launch },
-      { label: "전체 업무", value: String(live.length), sub: `완료 ${done}개 · ${live.length ? Math.round((done / live.length) * 100) : 0}%` },
-      { label: "출시 전 핵심 잔여", value: D.coreLeft, sub: `핵심 업무 전체 ${core}개` },
-      { label: "이번 플랜 반영", value: `신규 ${D.taskCounts["신규"]}`, sub: `조건 보완 ${D.taskCounts["보완"]}개` },
-      { label: "제휴 후보", value: String(D.partners.length), sub: uniq(D.partners.map((p) => p.channel)).slice(0, 5).map((c) => `${c} ${D.partners.filter((p) => p.channel === c).length}`).join(" · ") },
-    ],
-  };
-  el.innerHTML = blocksHTML([kpis, ...tab.blocks]);
-}
 
 /* ── 전체 체크 ── */
 const stageList = () => uniq(D.tasks.map((t) => t.stage)).sort();
