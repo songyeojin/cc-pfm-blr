@@ -173,14 +173,39 @@ async function pull() {
     if (SYNC.pending) return;
     if (r && r.ok && r.state) {
       SYNC.canSet = +r.version >= 4;
+      const up = SYNC.canSet ? localToUpload(r.state.values || {}) : null;
+      if (up) r.state.values = Object.assign({}, r.state.values, up); // 올리는 동안에도 화면에서 사라지지 않게
       if (SYNC.mode !== "shared") setMode("shared");
       else if ($("allocSave")) $("allocSave").textContent = valuesNote();
       rerender(applyState(r.state));
+      if (up) uploadLocal(up);
     }
     else if (SYNC.mode === "wait" || SYNC.mode === "offline") { setMode("local"); rerender(applyState(localState())); } // 스크립트가 옛 버전이거나 키가 다름
   } catch (e) {
     if (SYNC.mode === "wait") setMode("offline");
   }
+}
+/* 스크립트가 버전 4가 되기 전에 이 기기에만 저장해 둔 값(재고·비율·추가 항목)은 한 번 모두에게 올립니다.
+   이미 모두에게 저장된 이름은 그쪽을 따릅니다. 다 올리면 이 기기 사본은 지웁니다. */
+function localToUpload(shared) {
+  const local = localValues(), up = {};
+  for (const n of Object.keys(local)) {
+    const v = local[n] == null ? "" : String(local[n]);
+    if (!(n in shared) && /^[a-z][a-z0-9:_-]{0,39}$/.test(n) && v.length <= 500) up[n] = v;
+  }
+  if (Object.keys(up).length) return up;
+  if (Object.keys(local).length) localStorage.removeItem(VALUES_KEY); // 남은 것은 모두 이미 저장된 이름
+  return null;
+}
+async function uploadLocal(up) {
+  const names = Object.keys(up);
+  const res = await Promise.all(names.map((name) => write({ action: "report-set", name, value: up[name] })));
+  const failed = {};
+  names.forEach((n, i) => { if (!res[i]) failed[n] = up[n]; });
+  if (Object.keys(failed).length) localStorage.setItem(VALUES_KEY, JSON.stringify(failed)); // 다음에 다시 올림
+  else localStorage.removeItem(VALUES_KEY);
+  const n = names.length - Object.keys(failed).length;
+  if (n) toast("이 기기에만 있던 입력을 모두에게 저장했어요");
 }
 // 저장은 한 번에 하나씩 차례로 (빠르게 여러 번 눌러도 순서가 섞이지 않게)
 function write(body) {
