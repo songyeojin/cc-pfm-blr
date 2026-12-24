@@ -23,7 +23,9 @@
   --fit: #0f766e;
   --fit-bg: #e3f4f2;
   --radius: 12px;
-  --gname: 240px;
+  --gname: 210px;
+  --gfix: 58px 58px 56px 64px;
+  --gfixw: 236px;
   --gcol: 26px;
   font-family: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
   color: var(--ink);
@@ -99,6 +101,7 @@ mark { background: #fff1a8; color: inherit; border-radius: 3px; padding: 0 1px; 
 .notes .tag { background: #fff; }
 
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.kpis > * { min-width: 0; }
 .kpi { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; }
 .kpi-label { color: var(--muted); font-size: 13px; font-weight: 500; }
 .kpi-value { font-size: 24px; letter-spacing: -.02em; line-height: 1.3; font-variant-numeric: tabular-nums; }
@@ -113,13 +116,32 @@ mark { background: #fff1a8; color: inherit; border-radius: 3px; padding: 0 1px; 
 .tbl tbody th { font-weight: 600; white-space: nowrap; position: sticky; left: 0; z-index: 1; background: var(--card); }
 .tbl tfoot th { position: sticky; left: 0; z-index: 1; }
 .tbl thead th:first-child { left: 0; z-index: 2; }
-.tbl.weeks td:nth-child(3), .tbl.weeks td:nth-child(4) { min-width: 210px; }
+.tbl.weeks td:nth-child(5), .tbl.weeks td:nth-child(6) { min-width: 210px; }
 .tbl tbody tr:last-child > * { border-bottom: 0; }
 .tbl tfoot tr > * { border-top: 1.5px solid var(--ink); border-bottom: 0; font-weight: 700; background: #faf9f6; }
 .tbl .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tbl td.prog { white-space: nowrap; min-width: 130px; }
-.tbl tr.launch > * { background: #fff8e6; }
-.tbl tr.launch th { box-shadow: inset 3px 0 0 var(--hold); }
+/* 엑셀 조건부 서식: 오늘이 포함된 주 노랑, 0보다 큰 지연·보류 빨강 */
+.tbl tr.now > * { background: #ffe7aa; color: #233b50; }
+.tbl tr.now th { box-shadow: inset 3px 0 0 #e0a800; }
+.tbl td.alert { background: #fce7df; color: #b13923; font-weight: 700; }
+.tbl td.date { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.kpi.alert { background: #fce7df; border-color: #f2c7b6; }
+.kpi.alert .kpi-value { color: #b13923; }
+.kpi-input { border-color: #233b50; box-shadow: 0 0 0 1px #233b50 inset; }
+.date-row { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+.date-row input {
+  flex: 1; min-width: 0; width: 100%; -webkit-appearance: none; appearance: none; text-align: left; height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px;
+  font: inherit; font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; background: #fbfaf8; color: var(--ink);
+}
+.date-row input:focus { outline: 2px solid #233b50; outline-offset: -1px; background: #fff; }
+.golaunch {
+  margin-top: 10px; border: 1px solid #233b50; background: #fff; color: #233b50; border-radius: 999px;
+  padding: 6px 14px; font-weight: 700; font-size: 13.5px; cursor: pointer;
+}
+.golaunch:hover { background: #233b50; color: #fff; }
+.chip.s-warn { background: #fce7df; color: #b13923; }
+.chip.s-today { background: #ffe5a9; color: #824605; }
 .tbl.weeks td:nth-child(2) { white-space: nowrap; color: var(--muted); }
 .pbar { display: inline-block; width: 70px; height: 6px; border-radius: 3px; background: var(--soft); vertical-align: middle; margin-right: 8px; overflow: hidden; }
 .pbar i { display: block; height: 100%; background: var(--done); border-radius: 3px; }
@@ -273,7 +295,7 @@ mark { background: #fff1a8; color: inherit; border-radius: 3px; padding: 0 1px; 
   background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M1 1l3 3 3-3' fill='none' stroke='%23233b50' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 3px center;
 }
 .ttable thead input { padding: 0 6px; }
-@media (max-width: 1200px) {
+@media (max-width: 1400px) {
   .ttable thead th { padding-left: 3px; padding-right: 3px; }
   .ttable thead select { font-size: 11px; padding: 0 10px 0 3px; background-position: right 2px center; }
 }
@@ -290,7 +312,12 @@ mark { background: #fff1a8; color: inherit; border-radius: 3px; padding: 0 1px; 
 .ttable td.c-memo { white-space: pre-line; color: var(--ink2); font-size: 12px; }
 .ttable td.c-part, .ttable td.c-sub, .ttable td.c-owner, .ttable td.c-channel, .ttable td.c-stage { color: var(--ink2); }
 .ttable .chip { height: 20px; padding: 0 6px; font-size: 11.5px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.ttable .ref { padding: 1px 7px; font-size: 11.5px; font-variant-numeric: tabular-nums; max-width: 100%; color: var(--run); line-height: 1.35; }
+.ttable td.c-sdate, .ttable td.c-edate { padding-left: 4px; padding-right: 4px; text-align: center; font-size: 11.5px; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.ttable .dt { display: inline-block; line-height: 1.25; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.ttable .dt small { display: block; font-size: 10.5px; font-weight: 500; color: var(--muted); }
+.ttable td.c-sched { padding-left: 3px; padding-right: 3px; white-space: nowrap; font-size: 11.5px; }
+.ttable td.c-sched .chip { padding: 0 5px; }
+.ttable .ref { word-break: keep-all; overflow-wrap: normal; padding: 1px 7px; font-size: 11.5px; font-variant-numeric: tabular-nums; max-width: 100%; color: var(--run); line-height: 1.35; }
 .ttable td.none { padding: 40px; text-align: center; color: var(--muted); }
 .spanel-stats .hit { color: var(--ink); }
 .clear {
@@ -312,10 +339,16 @@ mark { background: #fff1a8; color: inherit; border-radius: 3px; padding: 0 1px; 
 .g-wk { text-align: center; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .g-wk.d { color: var(--hold); font-weight: 800; }
 .g-d { align-self: stretch; justify-self: center; width: 2px; background: #f3d27a; }
-.g-bar { height: 12px; border-radius: 6px; margin: 0 2px; z-index: 1; background: var(--opt); }
-.g-bar.p-core { background: var(--core); }
-.g-bar.p-run { background: var(--run); }
-.g-bar.p-opt { background: #b5b1a9; }
+.g-bar { height: 14px; border-radius: 4px; margin: 0 1px; z-index: 1; background: #bbd5e2; }
+.g-c { text-align: center; font-size: 12px; color: var(--ink2); white-space: nowrap; font-variant-numeric: tabular-nums; padding: 0 2px; }
+.g-head .g-c { color: var(--muted); font-weight: 600; }
+.g-st { display: inline-block; padding: 1px 7px; border-radius: 4px; font-size: 11.5px; font-weight: 600; }
+.g-c .chip { height: 19px; font-size: 11px; padding: 0 6px; }
+.gcounts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 12px; font-size: 13.5px; color: var(--ink2); }
+.gcounts .lbl { margin: 0; }
+.gc { display: inline-flex; align-items: center; gap: 6px; }
+.gc i { width: 12px; height: 12px; border-radius: 3px; }
+.gc b { font-variant-numeric: tabular-nums; }
 .g-none { grid-column: 2 / -1; padding-left: 10px; font-size: 12px; color: var(--muted); }
 .g-group {
   position: sticky; left: 0; width: max-content; padding: 14px 12px 6px; font-weight: 700; font-size: 14px;
@@ -330,7 +363,7 @@ mark { background: #fff1a8; color: inherit; border-radius: 3px; padding: 0 1px; 
 
 /* ── 휴대폰 ── */
 @media (max-width: 720px) {
-  :root { --gname: 140px; --gcol: 20px; }
+  :root { --gname: 130px; --gcol: 20px; --gfix: 52px 52px 50px 58px; --gfixw: 212px; }
   body { font-size: 14.5px; }
   .wrap { padding: 0 14px; }
   .top-in { padding-top: 16px; padding-bottom: 12px; }
@@ -342,6 +375,7 @@ mark { background: #fff1a8; color: inherit; border-radius: 3px; padding: 0 1px; 
   .kpis { grid-template-columns: 1fr 1fr; gap: 8px; }
   .kpi { padding: 12px; }
   .kpi-value { font-size: 20px; }
+  .kpi-input { grid-column: 1 / -1; }
   .tbl th, .tbl td { padding: 9px 10px; }
   .tbl:not(.partners) { width: max-content; min-width: 100%; }
   .tbl:not(.partners) td { max-width: 240px; }

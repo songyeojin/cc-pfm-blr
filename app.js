@@ -2,7 +2,7 @@
    내용은 이 파일이나 저장소에 없고, 비밀번호를 아는 사람의 브라우저 안에서만 풀립니다. */
 
 const ITER = 600000;            // 비밀번호 → 열쇠 변환 반복 횟수 (tools/encrypt.mjs 와 같아야 함)
-const DATA_URL = "data.bin?v=3";
+const DATA_URL = "data.bin?v=4";
 const PASS_KEY = "report-pass";
 
 const $ = (id) => document.getElementById(id);
@@ -91,6 +91,71 @@ const wk = (n) => (n === "" || n === undefined ? "" : +n < 0 ? `${-n}주 전` : 
 const wkTL = (n) => (n === "" || n === undefined ? "" : +n < 0 ? `${-n}주 전` : +n === 0 ? "런칭일" : `출시 후 ${n}주`);
 const dd = (n) => (n === "" || n === undefined ? "" : +n < 0 ? `D${n}` : +n === 0 ? "D-DAY" : `D+${n}`);
 const desc = (label, html) => `<p class="desc"><span class="lbl">${esc(label)}</span><span class="val">${html}</span></p>`;
+/* ── 런칭일·오늘: 엑셀 수식 그대로 계산 ──
+   런칭 현황 C5(런칭일 입력), E5(=TODAY()), 전체 체크 K·L(시작일·마감일), M(일정),
+   업무별 일정 F(기간 점검)를 같은 규칙으로 계산합니다. 런칭일은 이 기기 브라우저에 저장됩니다. */
+const LAUNCH_KEY = "report-launch";
+const DAY = 86400000;
+const dnum = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ""); return m && +m[1] >= 2000 && +m[1] <= 2099 ? Date.UTC(+m[1], +m[2] - 1, +m[3]) / DAY : null; };
+const dstr = (n) => (n === null || n === undefined ? "" : new Date(n * DAY).toISOString().slice(0, 10));
+const todayNum = () => { const d = new Date(); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY; };
+let LAUNCH = null;
+function loadLaunch() {
+  const s = localStorage.getItem(LAUNCH_KEY);
+  LAUNCH = s === null ? dnum(D.launch) : dnum(s); // 저장값이 없으면 엑셀에 적힌 런칭일
+}
+function setLaunch(s) {
+  const n = s ? dnum(s) : null;
+  if (s && n === null) return false; // 2000년 이전 등 엑셀에서도 막는 값
+  LAUNCH = n;
+  localStorage.setItem(LAUNCH_KEY, n === null ? "" : dstr(n));
+  return true;
+}
+// 전체 체크 M열 "일정"
+function sched(t) {
+  if (t.status === "제외") return "";
+  if (!isNum(t.sd) || !isNum(t.ed)) return "날짜 누락";
+  if (+t.ed < +t.sd) return "기간 오류";
+  if (t.status === "완료" || LAUNCH === null) return "";
+  const T = todayNum(), K = LAUNCH + +t.sd, L = LAUNCH + +t.ed;
+  return L < T ? "지연" : L === T ? "오늘 마감" : K <= T ? "작업 기간" : "예정";
+}
+// 업무별 일정 F열 "기간 점검"
+function gcheck(t) {
+  if (t.status === "제외") return "";
+  if (!isNum(t.sw) || !isNum(t.ew) || +t.ed < +t.sd) return "확인";
+  if (+t.sd < -126 || +t.ed > 30) return "범위 밖";
+  return "";
+}
+// 업무 값 (시작일·마감일·일정은 계산)
+function tval(t, k) {
+  if (k === "sdate") return LAUNCH !== null && isNum(t.sd) ? dstr(LAUNCH + +t.sd) : "";
+  if (k === "edate") return LAUNCH !== null && isNum(t.ed) ? dstr(LAUNCH + +t.ed) : "";
+  if (k === "sched") return sched(t);
+  return t[k] ?? "";
+}
+const delayed = (pred) => D.tasks.filter((t) => pred(t) && sched(t) === "지연").length;
+// 숫자 칸 (런칭 현황·타임라인 5행)
+function dyn(key) {
+  const n = (x) => ({ v: String(x), alert: x > 0 });
+  switch (key) {
+    case "today": return { v: dstr(todayNum()) };
+    case "launchShow": return { v: LAUNCH === null ? "미정" : dstr(LAUNCH) };
+    case "core": return { v: String(D.tasks.filter((t) => t.status !== "제외" && t.status !== "완료" && t.prio === "핵심" && isNum(t.ed) && +t.ed < 0).length) };
+    case "overdue": return LAUNCH === null ? { v: "미정" } : n(delayed(() => true));
+    case "basis": return { v: LAUNCH === null ? "연도를 포함한 런칭일을 입력하세요" : "시작일과 마감일을 계산했습니다" };
+    case "check": return n(D.tasks.filter((t) => gcheck(t)).length);
+    default: return { v: "" };
+  }
+}
+// "D-126 ~ D-120" → [-126, -120]
+function weekRange(s) {
+  const m = String(s).match(/D[+-]\d+|D-DAY/g);
+  if (!m) return null;
+  const v = m.map((x) => (x === "D-DAY" ? 0 : +x.slice(1)));
+  return [v[0], v[v.length - 1]];
+}
+
 const select = (id, label, opts, cur) =>
   `<label class="fld"><span>${esc(label)}</span><select id="${id}"><option value="">전체</option>${opts.map((o) => {
     const [v, t] = Array.isArray(o) ? o : [o, o];
@@ -104,7 +169,9 @@ function start(data) {
   $("lock").hidden = true;
   $("app").hidden = false;
   $("title").textContent = D.title;
-  $("meta").innerHTML = `자료 기준 <b>${esc(D.asOf)}</b> · 런칭일 <b>${esc(D.launch)}</b>`;
+  loadLaunch();
+  $("meta").innerHTML = `자료 기준 <b>${esc(D.asOf)}</b> · 런칭일 <b id="metaLaunch"></b>`;
+  $("metaLaunch").textContent = dyn("launchShow").v;
   $("foot").textContent = "엑셀 보고 자료를 그대로 옮긴 화면입니다. 원본이 바뀌면 다시 반영해야 합니다.";
   $("tabs").innerHTML = D.tabs.map((t) => `<button type="button" class="tab" role="tab" data-tab="${t.id}">${esc(t.name)}</button>`).join("");
   $("tabs").addEventListener("click", (e) => {
@@ -132,6 +199,7 @@ function show(id) {
   const bar = $("tabs"), cur = bar.querySelector('[aria-selected="true"]');
   if (cur.offsetLeft < bar.scrollLeft || cur.offsetLeft + cur.offsetWidth > bar.scrollLeft + bar.clientWidth) bar.scrollLeft = cur.offsetLeft - 16;
   const v = $("view");
+  curTab = tab;
   v.dataset.tab = tab.id;
   const head = `<div class="tab-head"><h2>${esc(tab.title && tab.title !== D.title ? tab.title : tab.name)}</h2></div>`;
   const R = { tasks: renderTasks, gantt: renderGantt, partners: renderPartners, plan: renderPlan };
@@ -154,10 +222,38 @@ function cellHTML(v, col, b) {
   }
   return esc(fmt(t)).replace(/\n/g, "<br>");
 }
+// 런칭일·오늘에 따라 바뀌는 칸: 지연(채널별·마케팅 세부 분류별), 주간 시작·종료
+function liveRow(b, r, isTotal) {
+  const out = r.slice();
+  const key = cellText(r[0]);
+  const ci = b.columns.indexOf("지연");
+  if (ci > 0) {
+    if (LAUNCH === null) out[ci] = "미정";
+    else if (b.columns[0] === "채널") out[ci] = isTotal ? "" : String(delayed((t) => t.channel === key));
+    else if (b.columns[0] === "세부 분류") out[ci] = String(isTotal ? delayed((t) => t.part === "마케팅" && b.rows.some((x) => cellText(x[0]) === t.sub)) : delayed((t) => t.part === "마케팅" && t.sub === key));
+  }
+  let now = false;
+  const si = b.columns.indexOf("주간 시작"), ei = b.columns.indexOf("주간 종료");
+  if (b.weeks && si > 0 && !isTotal) {
+    const w = weekRange(cellText(r[b.columns.indexOf("런칭일 기준")]));
+    if (w && LAUNCH !== null) {
+      out[si] = dstr(LAUNCH + w[0]); out[ei] = dstr(LAUNCH + w[1]);
+      const T = todayNum();
+      now = LAUNCH + w[0] <= T && T <= LAUNCH + w[1];
+    } else { out[si] = ""; out[ei] = ""; }
+  }
+  return { cells: out, now };
+}
 function tableBlock(b) {
-  const numeric = b.columns.map((c, i) => i > 0 && b.rows.every((r) => { const t = cellText(r[i]); return t === "" || isNum(t) || /^\d+%$/.test(t) || t === "미정"; }));
-  const tr = (r, cls) => `<tr class="${cls || ""}${b.weeks && cellText(r[0]) === "0" ? " launch" : ""}">${r.map((v, i) =>
-    `<${i === 0 ? "th scope=\"row\"" : "td"} class="${numeric[i] ? "num" : ""}${b.progress && b.columns[i] === "완료율" ? " prog" : ""}">${cellHTML(v, b.columns[i], b)}</${i === 0 ? "th" : "td"}>`).join("")}</tr>`;
+  const numeric = b.columns.map((c, i) => i > 0 && c !== "주간 시작" && c !== "주간 종료" && (c === "지연" || b.rows.every((r) => { const t = cellText(r[i]); return t === "" || isNum(t) || /^\d+%$/.test(t) || t === "미정"; })));
+  const tr = (r, cls) => {
+    const { cells, now } = liveRow(b, r, cls === "total");
+    return `<tr class="${cls || ""}${now ? " now" : ""}">${cells.map((v, i) => {
+      const c = b.columns[i], t = cellText(v);
+      const alert = (c === "지연" || (c === "보류" && b.progress)) && isNum(t) && +t > 0; // 엑셀 조건부 서식: 0보다 크면 빨강
+      return `<${i === 0 ? "th scope=\"row\"" : "td"} class="${numeric[i] ? "num" : ""}${b.progress && c === "완료율" ? " prog" : ""}${alert ? " alert" : ""}${b.weeks && (c === "주간 시작" || c === "주간 종료") ? " date" : ""}">${cellHTML(v, c, b)}</${i === 0 ? "th" : "td"}>`;
+    }).join("")}</tr>`;
+  };
   return `<section class="block">${b.title ? `<h3>${esc(b.title)}</h3>` : ""}
     <div class="tbl-wrap"><table class="tbl${b.weeks ? " weeks" : ""}">
       <thead><tr>${b.columns.map((c, i) => `<th class="${numeric[i] ? "num" : ""}">${esc(c)}</th>`).join("")}</tr></thead>
@@ -169,37 +265,94 @@ function notesBlock(b) {
   const items = (b.items || []).filter(Boolean);
   return items.length ? `<section class="block notes"><ul>${items.map((t) => `<li>${rich(t)}</li>`).join("")}</ul></section>` : "";
 }
+function kpiCard(k) {
+  if (k.dyn === "launch") {
+    return `<div class="kpi kpi-input"><label class="kpi-label" for="launchInput">${esc(k.label)}</label>
+      <div class="date-row"><input type="date" id="launchInput" min="2000-01-01" max="2099-12-31" value="${LAUNCH === null ? "" : dstr(LAUNCH)}">
+      <button type="button" id="launchClear" class="clear"${LAUNCH === null ? " hidden" : ""}>지우기</button></div>
+      <span class="kpi-sub" id="launchMsg">이 기기에 저장됩니다</span></div>`;
+  }
+  const r = k.dyn ? dyn(k.dyn) : { v: k.value };
+  return `<div class="kpi${r.alert ? " alert" : ""}"><span class="kpi-label">${esc(k.label)}</span><b class="kpi-value${String(r.v).length > 10 ? " long" : ""}"${k.dyn ? ` data-dyn="${k.dyn}"` : ""}>${r.v === "" ? '<span class="empty">–</span>' : esc(fmt(r.v))}</b>${k.sub ? `<span class="kpi-sub">${esc(k.sub)}</span>` : ""}</div>`;
+}
 function kpisBlock(b) {
-  return `<section class="block">${b.title ? `<h3>${esc(b.title)}</h3>` : ""}<div class="kpis">${b.items.map((k) =>
-    `<div class="kpi"><span class="kpi-label">${esc(k.label)}</span><b class="kpi-value${String(k.value).length > 10 ? " long" : ""}">${k.value === "" ? '<span class="empty">–</span>' : esc(fmt(k.value))}</b>${k.sub ? `<span class="kpi-sub">${esc(k.sub)}</span>` : ""}</div>`).join("")}</div></section>`;
+  return `<section class="block">${b.title ? `<h3>${esc(b.title)}</h3>` : ""}<div class="kpis">${b.items.map(kpiCard).join("")}</div>
+    ${b.link ? `<button type="button" class="golaunch">${esc(b.link)} →</button>` : ""}</section>`;
 }
-function blocksHTML(blocks) {
-  return blocks.map((b) => (b.type === "table" ? tableBlock(b) : b.type === "notes" ? notesBlock(b) : b.type === "kpis" ? kpisBlock(b) : "")).join("");
+function blockHTML(b) { return b.type === "table" ? tableBlock(b) : b.type === "notes" ? notesBlock(b) : b.type === "kpis" ? kpisBlock(b) : ""; }
+function blocksHTML(blocks) { return blocks.map(blockHTML).join(""); }
+let curTab = null;
+function renderBlocksTab(tab, el) {
+  el.innerHTML = (tab.blocks || []).map((b, i) => `<div class="blk" data-i="${i}">${blockHTML(b)}</div>`).join("");
 }
-function renderBlocksTab(tab, el) { el.innerHTML = blocksHTML(tab.blocks || []); }
+// 런칭일을 바꾸면: 입력칸은 그대로 두고 나머지 숫자·표만 다시 계산
+function refreshLive() {
+  $("metaLaunch").textContent = dyn("launchShow").v;
+  if (!curTab || !curTab.blocks) return;
+  document.querySelectorAll("#tabBody .blk").forEach((div) => {
+    const b = curTab.blocks[+div.dataset.i];
+    if (b.type === "table") div.innerHTML = tableBlock(b);
+    if (b.type === "kpis") div.querySelectorAll("[data-dyn]").forEach((el) => {
+      const r = dyn(el.dataset.dyn);
+      el.textContent = r.v;
+      el.classList.toggle("long", r.v.length > 10);
+      el.closest(".kpi").classList.toggle("alert", !!r.alert);
+    });
+  });
+}
+// 날짜를 고르는 즉시(input) 반영, 지우거나 잘못 넣은 값은 칸을 벗어날 때(change) 처리
+function applyLaunch(v, final) {
+  if (v && !dnum(v)) { if (final) $("launchMsg").textContent = "2000년 이후 날짜를 연도까지 넣어 주세요"; return; }
+  if (!v && !final) return;
+  const before = LAUNCH;
+  setLaunch(v);
+  $("launchMsg").textContent = "이 기기에 저장됩니다";
+  $("launchClear").hidden = LAUNCH === null;
+  if (LAUNCH !== before) refreshLive();
+}
+$("view").addEventListener("input", (e) => { if (e.target.id === "launchInput") applyLaunch(e.target.value, false); });
+$("view").addEventListener("change", (e) => { if (e.target.id === "launchInput") applyLaunch(e.target.value, true); });
+$("view").addEventListener("click", (e) => {
+  if (e.target.closest("#launchClear")) {
+    setLaunch("");
+    $("launchInput").value = "";
+    $("launchClear").hidden = true;
+    refreshLive();
+  }
+  if (e.target.closest(".golaunch")) {
+    go("overview");
+    const inp = $("launchInput");
+    if (inp) { inp.scrollIntoView({ block: "center" }); inp.focus(); }
+  }
+});
 
 /* ── 전체 체크: 엑셀 표처럼 칸마다 필터 ── */
 const stageList = () => uniq(D.tasks.map((t) => t.stage)).sort();
-// 엑셀 열 순서 그대로 (시작일·마감일·일정 칸은 런칭일 미정이라 엑셀에서도 비어 있어 뺌)
+// 엑셀 열 순서 그대로 (시작일·마감일·일정은 런칭일과 오늘로 계산)
 const TCOLS = [
-  { k: "part", t: "부문", w: 62, f: "sel" },
-  { k: "sub", t: "세부 분류", w: 70, f: "sel" },
-  { k: "item", t: "실행 항목", w: 160, f: "text", sticky: true },
-  { k: "sw", t: "착수 주", w: 58, f: "sel", num: true },
-  { k: "ew", t: "마감 주", w: 58, f: "sel", num: true },
-  { k: "status", t: "상태", w: 54, f: "sel" },
-  { k: "owner", t: "담당", w: 62, f: "sel" },
-  { k: "sd", t: "시작 D", w: 56, f: "sel", num: true },
-  { k: "ed", t: "마감 D", w: 56, f: "sel", num: true },
-  { k: "prio", t: "우선도", w: 56, f: "sel" },
-  { k: "channel", t: "채널 / 유형", w: 72, f: "sel" },
-  { k: "done", t: "완료 기준", w: 196, f: "text" },
-  { k: "memo", t: "메모 / 증빙", w: 94, f: "text" },
-  { k: "stage", t: "런칭 단계", w: 84, f: "sel", allOnly: true },
-  { k: "kind", t: "반영 구분", w: 60, f: "sel" },
-  { k: "ref", t: "참고 행", w: 56, f: "has" },
-  { k: "orig", t: "원본 상태", w: 62, f: "sel" },
+  { k: "part", t: "부문", w: 58, f: "sel" },
+  { k: "sub", t: "세부 분류", w: 66, f: "sel" },
+  { k: "item", t: "실행 항목", w: 142, f: "text", sticky: true },
+  { k: "sw", t: "착수 주", w: 56, f: "sel", num: true },
+  { k: "ew", t: "마감 주", w: 56, f: "sel", num: true },
+  { k: "status", t: "상태", w: 52, f: "sel" },
+  { k: "owner", t: "담당", w: 58, f: "sel" },
+  { k: "sd", t: "시작 D", w: 52, f: "sel", num: true },
+  { k: "ed", t: "마감 D", w: 52, f: "sel", num: true },
+  { k: "sdate", t: "시작일", w: 80, f: "sel" },
+  { k: "edate", t: "마감일", w: 80, f: "sel" },
+  { k: "sched", t: "일정", w: 64, f: "sel" },
+  { k: "prio", t: "우선도", w: 52, f: "sel" },
+  { k: "channel", t: "채널 / 유형", w: 66, f: "sel" },
+  { k: "done", t: "완료 기준", w: 160, f: "text" },
+  { k: "memo", t: "메모 / 증빙", w: 76, f: "text" },
+  { k: "stage", t: "런칭 단계", w: 78, f: "sel", allOnly: true },
+  { k: "kind", t: "반영 구분", w: 56, f: "sel" },
+  { k: "ref", t: "참고 행", w: 52, f: "has" },
+  { k: "orig", t: "원본 상태", w: 58, f: "sel" },
 ];
+// 엑셀 조건부 서식: 지연·날짜 누락·기간 오류 빨강, 오늘 마감 노랑
+const SCHED_CLS = { 지연: "s-warn", "날짜 누락": "s-warn", "기간 오류": "s-warn", "오늘 마감": "s-today" };
 const TCOL = Object.fromEntries(TCOLS.map((c) => [c.k, c]));
 const EMPTY = "∅";
 const showVal = (k, v) => (k === "sw" || k === "ew" ? wk(v) : k === "sd" || k === "ed" ? dd(v) : v);
@@ -208,7 +361,7 @@ function taskMatch(t, f, stage = f.stage) {
   if (stage && t.stage !== stage) return false;
   for (const [k, v] of Object.entries(f.cols)) {
     if (!v) continue;
-    const tv = String(t[k] ?? ""), c = TCOL[k];
+    const tv = String(tval(t, k)), c = TCOL[k];
     if (c.f === "text") { if (!tv.toLowerCase().includes(v.toLowerCase())) return false; }
     else if (c.f === "has") { if ((v === "있음") !== !!tv) return false; }
     else if (v === EMPTY ? tv !== "" : tv !== v) return false;
@@ -280,12 +433,13 @@ function renderStage() {
   const width = cols.reduce((a, c) => a + c.w, 0);
   const opts = (c) => {
     if (c.f === "has") return ["있음", "없음"].map((v) => [v, v]);
-    let vals = uniq(scope.map((t) => String(t[c.k] ?? "")));
+    let vals = uniq(scope.map((t) => String(tval(t, c.k))));
     if (c.num) vals.sort((a, b) => a - b);
+    else if (c.k === "sdate" || c.k === "edate") vals.sort();
     const sel = f.cols[c.k];
     if (sel && sel !== EMPTY && !vals.includes(sel)) vals.push(sel);
     const out = vals.map((v) => [v, showVal(c.k, v)]);
-    if (scope.some((t) => !t[c.k])) out.push([EMPTY, "(빈 칸)"]);
+    if (scope.some((t) => !tval(t, c.k))) out.push([EMPTY, "(빈 칸)"]);
     return out;
   };
   const control = (c) => c.f === "text"
@@ -329,12 +483,14 @@ function refreshRows() {
   const cols = visibleCols();
   const q = (k) => (TCOL[k].f === "text" ? f.cols[k] : "");
   const cell = (t, c) => {
-    const v = t[c.k] ?? "";
+    const v = tval(t, c.k);
     if (v === "") return "";
     switch (c.k) {
       case "item": return mark(v, q("item"));
       case "sw": case "ew": return esc(wk(v));
       case "sd": case "ed": return esc(dd(v));
+      case "sdate": case "edate": return `<span class="dt" title="${esc(v)}"><small>${esc(v.slice(0, 4))}</small>${esc(v.slice(5))}</span>`;
+      case "sched": return SCHED_CLS[v] ? chip(v, SCHED_CLS[v]) : esc(v);
       case "status": return chip(v);
       case "prio": return chip(v, PRIO_CLS[v]);
       case "kind": return v === "기존" ? `<span class="muted">${esc(v)}</span>` : chip(v, KIND_CLS[v]);
@@ -373,41 +529,47 @@ $("view").addEventListener("click", (e) => {
   if (row) { row.scrollIntoView({ block: "center" }); row.classList.add("flash"); }
 });
 
-/* ── 업무별 일정 (막대) ── */
+/* ── 업무별 일정 (엑셀: 실행 항목 / 착수 / 마감 / 상태 / 기간 점검 / -18 ~ +5주, 막대 색 = 상태) ── */
+const GSTATUS = { 대기: ["#BBD5E2", "#233B50"], "진행 중": ["#3477A6", "#fff"], 보류: ["#BF593C", "#fff"], 완료: ["#2B806C", "#fff"], 제외: ["#E3E7E9", "#647481"] };
+const G_LO = -18, G_HI = 5;
 function renderGantt(tab, el) {
   const f = F.gantt;
-  el.innerHTML = `${notesBlock({ items: tab.notes })}<div class="filters">
+  const counts = Object.keys(GSTATUS).map((st) => [st, D.tasks.filter((t) => t.status === st).length]);
+  el.innerHTML = `${notesBlock({ items: tab.notes })}
+    <div class="gcounts"><span class="lbl">${esc(tab.countLabel || "상태별 업무 수")}</span>${counts.map(([st, n]) =>
+      `<span class="gc"><i style="background:${GSTATUS[st][0]}"></i>${esc(st)} <b>${n}</b></span>`).join("")}</div>
+    <div class="filters">
       ${select("gStage", "런칭 단계", stageList(), f.stage)}
       ${select("gPrio", "우선도", ["핵심", "실행", "선택"], f.prio)}
       ${search("gQ", "업무 이름", f.q)}
     </div>
-    <p class="legend">막대 색 ${chip("핵심", "p-core")} ${chip("실행", "p-run")} ${chip("선택", "p-opt")} · 세로 강조선은 런칭 주</p>
     <div id="gList"></div>`;
   bindFilters(f, { gStage: "stage", gPrio: "prio", gQ: "q" }, renderGanttList);
   renderGanttList();
 }
 function renderGanttList() {
   const f = F.gantt;
-  const all = D.tasks.filter((t) => t.sw !== undefined && t.ew !== undefined);
-  const lo = Math.min(...all.map((t) => +t.sw)), hi = Math.max(...all.map((t) => +t.ew));
-  const weeks = Array.from({ length: hi - lo + 1 }, (_, i) => lo + i);
+  const weeks = Array.from({ length: G_HI - G_LO + 1 }, (_, i) => G_LO + i);
   const gq = f.q.toLowerCase();
   const list = D.tasks.filter((t) => (!f.stage || t.stage === f.stage) && (!f.prio || t.prio === f.prio) && (!gq || t.item.toLowerCase().includes(gq)));
-  const cols = `grid-template-columns: var(--gname) repeat(${weeks.length}, minmax(var(--gcol), 1fr)); min-width: calc(var(--gname) + ${weeks.length} * var(--gcol))`;
-  const dcol = weeks.indexOf(0) + 2;
-  const groups = new Map();
-  list.forEach((t) => (groups.get(t.stage) || groups.set(t.stage, []).get(t.stage)).push(t));
-  const head = `<div class="g-row g-head" style="${cols}"><div class="g-name">업무</div>${weeks.map((w) => `<div class="g-wk${w === 0 ? " d" : ""}">${w === 0 ? "D" : w > 0 ? "+" + w : w}</div>`).join("")}</div>`;
-  const rows = [...groups].map(([stage, items]) => `<div class="g-group">${esc(stage)} <span>${items.length}</span></div>` + items.map((t) => {
-    const has = t.sw !== undefined && t.ew !== undefined;
-    const s = has ? Math.min(+t.sw, +t.ew) - lo + 2 : 0, e = has ? Math.max(+t.sw, +t.ew) - lo + 3 : 0;
+  const FIX = 5; // 실행 항목, 착수, 마감, 상태, 기간 점검
+  const cols = `grid-template-columns: var(--gname) var(--gfix) repeat(${weeks.length}, minmax(var(--gcol), 1fr)); min-width: calc(var(--gname) + var(--gfixw) + ${weeks.length} * var(--gcol))`;
+  const wcol = (w) => FIX + 1 + (w - G_LO);
+  const head = `<div class="g-row g-head" style="${cols}"><div class="g-name">실행 항목</div><div class="g-c">착수</div><div class="g-c">마감</div><div class="g-c">상태</div><div class="g-c">기간 점검</div>${weeks.map((w) =>
+    `<div class="g-wk${w === 0 ? " d" : ""}">${w === 0 ? "D" : w > 0 ? "+" + w : w}</div>`).join("")}</div>`;
+  const rows = list.map((t) => {
+    const chk = gcheck(t), col = GSTATUS[t.status] || GSTATUS["대기"];
+    const s = Math.max(+t.sw, G_LO), e = Math.min(+t.ew, G_HI);
+    const bar = chk !== "확인" && s <= e ? `<i class="g-bar" style="grid-column:${wcol(s)} / ${wcol(e) + 1};background:${col[0]}" title="${esc(`${wk(t.sw)} ~ ${wk(t.ew)} · ${dd(t.sd)} ~ ${dd(t.ed)}`)}"></i>` : "";
     return `<div class="g-row" style="${cols}">
       <div class="g-name" title="${esc(t.item)}">${mark(t.item, f.q)}</div>
-      <i class="g-d" style="grid-column:${dcol}"></i>
-      ${has ? `<i class="g-bar ${PRIO_CLS[t.prio] || ""}" style="grid-column:${s} / ${e}" title="${esc(`${wk(t.sw)} ~ ${wk(t.ew)} · ${dd(t.sd)} ~ ${dd(t.ed)}`)}"></i>` : `<span class="g-none">일정 미정</span>`}
+      <div class="g-c">${esc(wk(t.sw))}</div><div class="g-c">${esc(wk(t.ew))}</div>
+      <div class="g-c"><span class="g-st" style="background:${col[0]};color:${col[1]}">${esc(t.status || "")}</span></div>
+      <div class="g-c">${chk ? chip(chk, "s-warn") : ""}</div>
+      <i class="g-d" style="grid-column:${wcol(0)}"></i>${bar}
     </div>`;
-  }).join("")).join("");
-  $("gList").innerHTML = `<p class="count">${list.length}개 업무 · ${wk(lo)} ~ ${wk(hi)}</p>` +
+  }).join("");
+  $("gList").innerHTML = `<p class="count">${list.length}개 업무</p>` +
     (list.length ? `<div class="gantt">${head}${rows}</div>` : `<p class="empty-msg">조건에 맞는 업무가 없어요.</p>`);
 }
 
