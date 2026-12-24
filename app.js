@@ -63,7 +63,7 @@ if (saved) unlock(saved, !!localStorage.getItem(PASS_KEY), true);
 /* ── 공통 ── */
 let D = null;
 const F = {
-  tasks: { stage: null, part: "", prio: "", kind: "", q: "" },
+  tasks: { stage: null, cols: {} },
   gantt: { stage: "", prio: "", q: "" },
   partners: { channel: "", pet: "", q: "", sort: "members" },
   plan: { cat: "", how: "", q: "" },
@@ -86,7 +86,9 @@ function mark(s, q) {
   const re = new RegExp(esc(q).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
   return t.replace(re, (m) => `<mark>${m}</mark>`);
 }
-const wk = (n) => (n === "" || n === undefined ? "" : +n < 0 ? `${n}주` : +n === 0 ? "런칭 주" : `+${n}주`);
+// 엑셀 표시 형식 그대로: 전체 체크 "18주 전 / 런칭일 / 후 1주", 주차별 타임라인 "… / 출시 후 1주"
+const wk = (n) => (n === "" || n === undefined ? "" : +n < 0 ? `${-n}주 전` : +n === 0 ? "런칭일" : `후 ${n}주`);
+const wkTL = (n) => (n === "" || n === undefined ? "" : +n < 0 ? `${-n}주 전` : +n === 0 ? "런칭일" : `출시 후 ${n}주`);
 const dd = (n) => (n === "" || n === undefined ? "" : +n < 0 ? `D${n}` : +n === 0 ? "D-DAY" : `D+${n}`);
 const desc = (label, html) => `<p class="desc"><span class="lbl">${esc(label)}</span><span class="val">${html}</span></p>`;
 const select = (id, label, opts, cur) =>
@@ -140,7 +142,7 @@ function cellHTML(v, col, b) {
   const t = cellText(v);
   if (t === "") return `<span class="empty">–</span>`;
   if (typeof v === "object" && v.href) return `<a href="${esc(v.href)}" target="_blank" rel="noopener noreferrer">${esc(t)} ↗</a>`;
-  if (b.weeks && col === b.columns[0] && isNum(t)) return `<b>${esc(wk(t))}</b>`;
+  if (b.weeks && col === b.columns[0] && isNum(t)) return `<b>${esc(wkTL(t))}</b>`;
   if (b.weeks && col === "런칭일 기준") return esc(t);
   if (STATUS_CLS[t]) return chip(t);
   if (b.progress && col === "완료율") {
@@ -173,15 +175,46 @@ function blocksHTML(blocks) {
 }
 function renderBlocksTab(tab, el) { el.innerHTML = blocksHTML(tab.blocks || []); }
 
-/* ── 전체 체크 ── */
+/* ── 전체 체크: 엑셀 표처럼 칸마다 필터 ── */
 const stageList = () => uniq(D.tasks.map((t) => t.stage)).sort();
-function taskMatch(t, f) {
-  const q = f.q.toLowerCase();
-  return (!f.stage || t.stage === f.stage) && (!f.part || t.part === f.part) && (!f.prio || t.prio === f.prio) &&
-    (!f.kind || t.kind === f.kind) &&
-    (!q || [t.item, t.done, t.memo, t.part, t.sub, t.owner, t.channel].join(" ").toLowerCase().includes(q));
+// 엑셀 열 순서 그대로 (시작일·마감일·일정 칸은 런칭일 미정이라 엑셀에서도 비어 있어 뺌)
+const TCOLS = [
+  { k: "part", t: "부문", w: 92, f: "sel" },
+  { k: "sub", t: "세부 분류", w: 104, f: "sel" },
+  { k: "item", t: "실행 항목", w: 250, nw: 170, f: "text", sticky: true },
+  { k: "sw", t: "착수 주", w: 84, f: "sel", num: true },
+  { k: "ew", t: "마감 주", w: 84, f: "sel", num: true },
+  { k: "status", t: "상태", w: 78, f: "sel" },
+  { k: "owner", t: "담당", w: 90, f: "sel" },
+  { k: "sd", t: "시작 D", w: 78, f: "sel", num: true },
+  { k: "ed", t: "마감 D", w: 78, f: "sel", num: true },
+  { k: "prio", t: "우선도", w: 78, f: "sel" },
+  { k: "channel", t: "채널 / 유형", w: 112, f: "sel" },
+  { k: "done", t: "완료 기준", w: 320, nw: 260, f: "text" },
+  { k: "memo", t: "메모 / 증빙", w: 180, f: "text" },
+  { k: "stage", t: "런칭 단계", w: 126, f: "sel", allOnly: true },
+  { k: "kind", t: "반영 구분", w: 90, f: "sel" },
+  { k: "ref", t: "참고 행", w: 84, f: "has" },
+  { k: "orig", t: "원본 상태", w: 104, f: "sel" },
+];
+const TCOL = Object.fromEntries(TCOLS.map((c) => [c.k, c]));
+const EMPTY = "∅";
+const showVal = (k, v) => (k === "sw" || k === "ew" ? wk(v) : k === "sd" || k === "ed" ? dd(v) : v);
+
+function taskMatch(t, f, stage = f.stage) {
+  if (stage && t.stage !== stage) return false;
+  for (const [k, v] of Object.entries(f.cols)) {
+    if (!v) continue;
+    const tv = String(t[k] ?? ""), c = TCOL[k];
+    if (c.f === "text") { if (!tv.toLowerCase().includes(v.toLowerCase())) return false; }
+    else if (c.f === "has") { if ((v === "있음") !== !!tv) return false; }
+    else if (v === EMPTY ? tv !== "" : tv !== v) return false;
+  }
+  return true;
 }
-// 런칭 단계 탭: 엑셀 "분야별 진행 상황" 표의 대상·완료율·핵심 잔여·완료 기준을 함께 보여 줌
+const filtering = () => Object.values(F.tasks.cols).some(Boolean);
+
+// 런칭 단계 탭 머리말: 엑셀 "분야별 진행 상황" 표의 대상·완료율·핵심 잔여·완료 기준
 function stageRow(stage) {
   const b = D.tabs.find((t) => t.id === "overview").blocks.find((x) => x.progress && x.columns[0] === "분야");
   const r = stage ? b.rows.find((x) => cellText(x[0]) === stage) : b.total;
@@ -189,19 +222,14 @@ function stageRow(stage) {
   return { total: col("대상"), rate: col("완료율"), core: col("핵심 잔여"), goal: stage ? col("분야별 완료 기준") : "" };
 }
 function stageKey(stage) { return stage ? stage.slice(0, 2) : "all"; }
+
 function renderTasks(tab, el) {
   const f = F.tasks;
   if (f.stage === null) f.stage = stageList()[0];
   el.innerHTML = `<div class="stabs" id="sTabs" role="tablist" aria-label="런칭 단계"></div>
     <section class="spanel" id="sPanel">
       <div class="spanel-head" id="sHead"></div>
-      <div class="filters">
-        <span id="fPartBox"></span>
-        ${select("fPrio", "우선도", ["핵심", "실행", "선택"].filter((p) => D.tasks.some((t) => t.prio === p)), f.prio)}
-        ${select("fKind", "반영 구분", uniq(D.tasks.map((t) => t.kind)), f.kind)}
-        ${search("fQ", "업무 이름, 완료 기준, 담당", f.q)}
-      </div>
-      <p class="legend">우선도 ${chip("핵심", "p-core")} 다음 단계 전에 꼭 확인 ${chip("실행", "p-run")} 일반 업무 ${chip("선택", "p-opt")} 채널·계약에 따라 결정</p>
+      <p class="legend">우선도 ${chip("핵심", "p-core")} 다음 단계 전에 꼭 확인 ${chip("실행", "p-run")} 일반 업무 ${chip("선택", "p-opt")} 채널·계약에 따라 결정 · 머리줄의 칸을 눌러 엑셀처럼 거를 수 있어요</p>
       <div id="tList"></div>
     </section>`;
   $("sTabs").addEventListener("click", (e) => {
@@ -209,29 +237,82 @@ function renderTasks(tab, el) {
     if (!b || b.dataset.stage === f.stage) return;
     f.stage = b.dataset.stage;
     history.replaceState(null, "", "#tasks-" + stageKey(f.stage));
-    renderTaskList();
+    renderStage();
     const top = $("sTabs").getBoundingClientRect().top;
     if (top < 50) scrollBy({ top: top - 56 });
   });
-  bindFilters(f, { fPrio: "prio", fKind: "kind", fQ: "q" }, renderTaskList);
-  renderTaskList();
+  $("sHead").addEventListener("click", (e) => {
+    if (!e.target.closest("#fClear")) return;
+    Object.keys(f.cols).forEach((k) => (f.cols[k] = ""));
+    renderStage();
+  });
+  let timer;
+  $("tList").addEventListener("change", (e) => {
+    const el = e.target.closest("select[data-col]");
+    if (!el) return;
+    f.cols[el.dataset.col] = el.value;
+    el.closest("th").classList.toggle("on", !!el.value);
+    refreshRows();
+  });
+  $("tList").addEventListener("input", (e) => {
+    const el = e.target.closest("input[data-col]");
+    if (!el) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      f.cols[el.dataset.col] = el.value.trim();
+      el.closest("th").classList.toggle("on", !!el.value.trim());
+      refreshRows();
+    }, 150);
+  });
+  renderStage();
 }
-function renderTaskList() {
+
+function visibleCols() { return TCOLS.filter((c) => !c.allOnly || !F.tasks.stage); }
+
+// 단계를 바꿀 때: 머리줄(필터 목록)까지 다시 그림
+function renderStage() {
   const f = F.tasks;
-  const filtering = !!(f.part || f.prio || f.kind || f.q);
-  // 단계 탭 (검색·거르기 중이면 탭마다 맞는 개수)
-  const tabs = [...stageList(), ""];
-  $("sTabs").innerHTML = tabs.map((st) => {
+  const scope = D.tasks.filter((t) => !f.stage || t.stage === f.stage);
+  const narrow = matchMedia("(max-width: 720px)").matches;
+  const cols = visibleCols();
+  const width = cols.reduce((a, c) => a + ((narrow && c.nw) || c.w), 0);
+  const opts = (c) => {
+    if (c.f === "has") return ["있음", "없음"].map((v) => [v, v]);
+    let vals = uniq(scope.map((t) => String(t[c.k] ?? "")));
+    if (c.num) vals.sort((a, b) => a - b);
+    const sel = f.cols[c.k];
+    if (sel && sel !== EMPTY && !vals.includes(sel)) vals.push(sel);
+    const out = vals.map((v) => [v, showVal(c.k, v)]);
+    if (scope.some((t) => !t[c.k])) out.push([EMPTY, "(빈 칸)"]);
+    return out;
+  };
+  const control = (c) => c.f === "text"
+    ? `<input type="search" data-col="${c.k}" placeholder="검색" aria-label="${esc(c.t)} 검색" value="${esc(f.cols[c.k] || "")}">`
+    : `<select data-col="${c.k}" aria-label="${esc(c.t)} 거르기"><option value="">전체</option>${opts(c).map(([v, t]) =>
+        `<option value="${esc(v)}"${v === f.cols[c.k] ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
+  $("tList").innerHTML = `<div class="ttable" id="tTable"><table style="width:${width}px">
+      <colgroup>${cols.map((c) => `<col style="width:${(narrow && c.nw) || c.w}px">`).join("")}</colgroup>
+      <thead><tr>${cols.map((c) => `<th class="c-${c.k}${c.sticky ? " stick" : ""}${f.cols[c.k] ? " on" : ""}" scope="col"><div class="th-t">${esc(c.t)}</div>${control(c)}</th>`).join("")}</tr></thead>
+      <tbody id="tBody"></tbody>
+    </table></div>`;
+  refreshRows();
+}
+
+// 필터를 바꿀 때: 탭 개수, 머리말, 줄만 다시 그림
+function refreshRows() {
+  const f = F.tasks, on = filtering();
+  // 단계 탭
+  $("sTabs").innerHTML = [...stageList(), ""].map((st) => {
     const all = D.tasks.filter((t) => !st || t.stage === st);
-    const n = filtering ? all.filter((t) => taskMatch(t, { ...f, stage: st })).length : all.length;
-    const no = st ? st.slice(0, 2) : "", name = st ? st.slice(3) : "전체";
-    return `<button type="button" class="stab${filtering && !n ? " zero" : ""}" role="tab" data-stage="${esc(st)}" aria-selected="${st === f.stage}">
-      <span class="stab-top"><span class="stab-no">${no || "ALL"}</span><span class="stab-n">${n}</span></span><span class="stab-name">${esc(name)}</span></button>`;
+    const n = on ? all.filter((t) => taskMatch(t, f, st)).length : all.length;
+    return `<button type="button" class="stab${on && !n ? " zero" : ""}" role="tab" data-stage="${esc(st)}" aria-selected="${st === f.stage}">
+      <span class="stab-top"><span class="stab-no">${st ? st.slice(0, 2) : "ALL"}</span><span class="stab-n">${n}</span></span><span class="stab-name">${esc(st ? st.slice(3) : "전체")}</span></button>`;
   }).join("");
   const bar = $("sTabs"), cur = bar.querySelector('[aria-selected="true"]');
   if (cur && (cur.offsetLeft < bar.scrollLeft || cur.offsetLeft + cur.offsetWidth > bar.scrollLeft + bar.clientWidth)) bar.scrollLeft = cur.offsetLeft - 24;
 
-  // 단계 머리말
+  // 머리말
+  const list = D.tasks.filter((t) => taskMatch(t, f));
   const st = stageRow(f.stage), rate = parseFloat(st.rate) || 0;
   $("sHead").innerHTML = `<div class="spanel-title">${f.stage ? `<span class="spanel-no">${esc(f.stage.slice(0, 2))}</span>` : ""}<h3>${esc(f.stage ? f.stage.slice(3) : "전체 단계")}</h3></div>
     ${st.goal ? `<p class="spanel-goal"><span class="lbl">완료 기준</span>${esc(st.goal)}</p>` : ""}
@@ -239,40 +320,35 @@ function renderTaskList() {
       <span><b>${esc(st.total)}</b>개 업무</span>
       <span>핵심 잔여 <b>${esc(st.core)}</b></span>
       <span class="spanel-rate">완료율 <span class="pbar"><i style="width:${rate}%"></i></span><b>${esc(st.rate)}</b></span>
+      ${on ? `<span class="hit">조건에 맞는 업무 <b>${list.length}</b>개</span><button type="button" id="fClear" class="clear">필터 지우기</button>` : ""}
     </div>`;
 
-  // 부문 (이 단계에 있는 것만)
-  const parts = uniq(D.tasks.filter((t) => !f.stage || t.stage === f.stage).map((t) => t.part));
-  if (f.part && !parts.includes(f.part)) f.part = "";
-  $("fPartBox").outerHTML = `<span id="fPartBox" class="fld-box">${select("fPart", "부문", parts, f.part)}</span>`;
-  bindFilters(f, { fPart: "part" }, renderTaskList);
-
-  // 목록 (엑셀 순서 그대로)
-  const list = D.tasks.filter((t) => taskMatch(t, f));
-  const groups = new Map();
-  list.forEach((t) => (groups.get(t.stage) || groups.set(t.stage, []).get(t.stage)).push(t));
-  const count = filtering ? `<p class="count">조건에 맞는 업무 ${list.length}개</p>` : "";
-  $("tList").innerHTML = count + (!list.length ? `<p class="empty-msg">조건에 맞는 업무가 없어요.</p>` :
-    f.stage ? `<div class="cards">${list.map((t) => taskCard(t, f.q)).join("")}</div>` :
-    [...groups].map(([stage, items]) => `
-    <section class="group"><h3>${esc(stage)} <span>${items.length}개 · 핵심 ${items.filter((t) => t.prio === "핵심").length}</span></h3>
-    <div class="cards">${items.map((t) => taskCard(t, f.q)).join("")}</div></section>`).join(""));
-}
-function taskCard(t, q) {
-  return `<article class="card task">
-    <div class="card-main">
-      <div class="card-top">${t.prio ? chip(t.prio, PRIO_CLS[t.prio]) : ""}<span class="crumb">${esc([t.part, t.sub].filter(Boolean).join(" · "))}</span>${t.kind && t.kind !== "기존" ? chip(t.kind, KIND_CLS[t.kind]) : ""}</div>
-      <h4>${mark(t.item, q)}</h4>
-      ${t.done ? desc("완료 기준", mark(t.done.replace(/\s*\n\s*/g, " "), q)) : ""}
-      ${t.memo ? desc("메모", rich(t.memo)) : ""}
-    </div>
-    <div class="card-side">
-      ${t.sw !== undefined ? `<div class="when"><b>${esc(wk(t.sw))}${t.ew !== t.sw ? ` → ${esc(wk(t.ew))}` : ""}</b><span>${esc(dd(t.sd))}${t.ed ? ` ~ ${esc(dd(t.ed))}` : ""}</span></div>` : ""}
-      <div class="side-row">${chip(t.status)}${t.owner ? `<span class="who">담당 ${esc(t.owner)}</span>` : ""}</div>
-      ${t.channel ? `<div class="side-row muted">${esc(t.channel)}</div>` : ""}
-      ${t.refRow ? `<button type="button" class="ref" data-row="${t.refRow}">플랜 ${esc(t.ref)}번 보기${t.orig ? ` · 원본 ${esc(t.orig)}` : ""}</button>` : ""}
-    </div>
-  </article>`;
+  // 줄 (엑셀 순서 그대로, 부문이 바뀌는 곳에 굵은 선)
+  const cols = visibleCols();
+  const q = (k) => (TCOL[k].f === "text" ? f.cols[k] : "");
+  const cell = (t, c) => {
+    const v = t[c.k] ?? "";
+    if (v === "") return "";
+    switch (c.k) {
+      case "item": return mark(v, q("item"));
+      case "sw": case "ew": return esc(wk(v));
+      case "sd": case "ed": return esc(dd(v));
+      case "status": return chip(v);
+      case "prio": return chip(v, PRIO_CLS[v]);
+      case "kind": return v === "기존" ? `<span class="muted">${esc(v)}</span>` : chip(v, KIND_CLS[v]);
+      case "orig": return chip(v, STATUS_CLS[v] || "");
+      case "ref": return t.refRow ? `<button type="button" class="ref" data-row="${t.refRow}" title="플랜 대조 ${esc(v)}행 보기">${esc(v)} ↗</button>` : esc(v);
+      case "done": return mark(v, q("done"));
+      case "memo": return rich(v);
+      default: return esc(v);
+    }
+  };
+  let prev = null;
+  $("tBody").innerHTML = list.length ? list.map((t) => {
+    const sep = prev !== null && t.part !== prev;
+    prev = t.part;
+    return `<tr${sep ? ' class="sep"' : ""}>${cols.map((c) => `<td class="c-${c.k}${c.sticky ? " stick" : ""}">${cell(t, c)}</td>`).join("")}</tr>`;
+  }).join("") : `<tr><td colspan="${cols.length}" class="none">조건에 맞는 업무가 없어요.</td></tr>`;
 }
 
 function bindFilters(f, map, rerender) {
@@ -313,7 +389,8 @@ function renderGanttList() {
   const all = D.tasks.filter((t) => t.sw !== undefined && t.ew !== undefined);
   const lo = Math.min(...all.map((t) => +t.sw)), hi = Math.max(...all.map((t) => +t.ew));
   const weeks = Array.from({ length: hi - lo + 1 }, (_, i) => lo + i);
-  const list = D.tasks.filter((t) => taskMatch(t, { stage: f.stage, part: "", prio: f.prio, kind: "", q: f.q }));
+  const gq = f.q.toLowerCase();
+  const list = D.tasks.filter((t) => (!f.stage || t.stage === f.stage) && (!f.prio || t.prio === f.prio) && (!gq || t.item.toLowerCase().includes(gq)));
   const cols = `grid-template-columns: var(--gname) repeat(${weeks.length}, minmax(var(--gcol), 1fr)); min-width: calc(var(--gname) + ${weeks.length} * var(--gcol))`;
   const dcol = weeks.indexOf(0) + 2;
   const groups = new Map();

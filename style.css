@@ -37,7 +37,7 @@ a { color: var(--run); text-decoration: none; }
 a:hover { text-decoration: underline; }
 button, input, select { font: inherit; color: inherit; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-.wrap { max-width: 1180px; margin: 0 auto; padding: 0 20px; }
+.wrap { max-width: 1440px; margin: 0 auto; padding: 0 20px; }
 mark { background: #fff1a8; color: inherit; border-radius: 3px; padding: 0 1px; }
 
 .btn {
@@ -251,6 +251,50 @@ mark { background: #fff1a8; color: inherit; border-radius: 3px; padding: 0 1px; 
 .spanel .group h3 { margin: 10px 0 2px; padding: 8px 0; border-bottom: 1.5px solid var(--ink); }
 .spanel .group .cards > .card:first-child { border-top: 0; }
 
+/* 전체 체크 표: 엑셀처럼 머리줄 고정 + 칸마다 필터 */
+.ttable {
+  overflow: auto; max-height: calc(100vh - 64px); max-height: calc(100dvh - 64px);
+  border: 1px solid #c9ced3; border-radius: 10px; background: var(--card); margin-bottom: 14px;
+  overscroll-behavior: contain;
+}
+.ttable table { border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: 13.5px; }
+.ttable th, .ttable td { padding: 8px 10px; border-bottom: 1px solid var(--line); border-right: 1px solid #efede8; text-align: left; vertical-align: top; }
+.ttable thead th {
+  position: sticky; top: 0; z-index: 3; background: #233b50; color: #fff; padding: 8px 8px 9px;
+  border-right: 1px solid #34506a; border-bottom: 0; vertical-align: bottom;
+}
+.ttable .th-t { font-size: 12.5px; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; }
+.ttable thead select, .ttable thead input {
+  display: block; width: 100%; height: 28px; margin-top: 6px; border: 0; border-radius: 6px;
+  font-size: 12.5px; color: var(--ink); background-color: #fff; min-width: 0;
+}
+.ttable thead select {
+  padding: 0 20px 0 7px; appearance: none; -webkit-appearance: none; cursor: pointer;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23233b50' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 7px center;
+}
+.ttable thead input { padding: 0 7px; }
+.ttable thead input::placeholder { color: #9aa3ab; }
+.ttable thead select:focus, .ttable thead input:focus { outline: 2px solid #ffd54a; outline-offset: 0; }
+.ttable thead th.on { background: #1a2d3e; box-shadow: inset 0 -3px 0 #ffd54a; }
+.ttable thead th.on select, .ttable thead th.on input { background-color: #fff6cc; font-weight: 700; }
+.ttable thead th.stick { left: 0; z-index: 4; }
+.ttable td.stick { position: sticky; left: 0; z-index: 1; background: var(--card); box-shadow: 1px 0 0 var(--line); font-weight: 650; }
+.ttable tbody tr:hover td { background: #faf7ef; }
+.ttable tbody tr.sep td { border-top: 2px solid #b9c1c8; }
+.ttable .c-sw, .ttable .c-ew, .ttable .c-sd, .ttable .c-ed { text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ttable td.c-status, .ttable td.c-prio, .ttable td.c-kind, .ttable td.c-orig, .ttable td.c-ref { text-align: center; }
+.ttable td.c-done { white-space: pre-line; color: var(--ink2); }
+.ttable td.c-memo { white-space: pre-line; color: var(--ink2); font-size: 13px; }
+.ttable td.c-part, .ttable td.c-sub, .ttable td.c-owner, .ttable td.c-channel, .ttable td.c-stage { color: var(--ink2); }
+.ttable .ref { padding: 2px 8px; font-variant-numeric: tabular-nums; }
+.ttable td.none { padding: 40px; text-align: center; color: var(--muted); }
+.spanel-stats .hit { color: var(--ink); }
+.clear {
+  border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 2px 10px;
+  font-size: 12.5px; font-weight: 600; cursor: pointer; color: var(--ink2);
+}
+.clear:hover { border-color: var(--ink); }
+
 /* 업무별 일정 */
 .gantt { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
 .g-row { display: grid; align-items: center; min-height: 30px; border-bottom: 1px solid var(--soft); }
@@ -322,6 +366,8 @@ mark { background: #fff1a8; color: inherit; border-radius: 3px; padding: 0 1px; 
   .spanel-no { width: 30px; height: 30px; font-size: 13px; }
   .spanel-goal { flex-direction: column; gap: 1px; font-size: 14px; }
   .spanel .card { padding: 13px 0; }
+  .ttable { max-height: calc(100dvh - 56px); }
+  .ttable table { font-size: 13px; }
 }
 @media print {
   .tabbar, #lockBtn, .filters, .seg-row { display: none; }
