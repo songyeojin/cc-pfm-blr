@@ -2,7 +2,7 @@
    내용은 이 파일이나 저장소에 없고, 비밀번호를 아는 사람의 브라우저 안에서만 풀립니다. */
 
 const ITER = 600000;            // 비밀번호 → 열쇠 변환 반복 횟수 (tools/encrypt.mjs 와 같아야 함)
-const DATA_URL = "data.bin?v=6";
+const DATA_URL = "data.bin?v=7";
 const PASS_KEY = "report-pass";
 
 const $ = (id) => document.getElementById(id);
@@ -72,7 +72,7 @@ const F = {
 const STATUS_CLS = { 대기: "todo", 미착수: "todo", 미점검: "todo", "진행 중": "doing", 진행중: "doing", 보류: "hold", "재시험 / 보류": "hold", 완료: "done", 적합: "done", 제외: "skip" };
 const chip = (t, cls) => `<span class="chip ${cls || STATUS_CLS[t] || ""}">${esc(t)}</span>`;
 const PRIO_CLS = { 핵심: "p-core", 실행: "p-run", 선택: "p-opt" };
-const KIND_CLS = { 신규: "k-new", 보완: "k-fix", 복합: "k-mix", "상태 상충": "k-warn", "제품 맞춤": "k-fit", 일치: "k-same", 기존: "k-old" };
+const KIND_CLS = { 신규: "k-new", 보완: "k-fix", 복합: "k-mix", "상태 상충": "k-warn", "제품 맞춤": "k-fit", 일치: "k-same", 기존: "k-old", 추가: "k-add" };
 
 // [수수료] 같은 머리말은 꼬리표, 주소는 링크로
 function rich(s) {
@@ -140,7 +140,10 @@ function localState() {
 }
 // 저장된 값 적용: 줄 번호와 항목 이름이 둘 다 맞을 때만 (엑셀이 바뀌어 줄이 밀리면 원래 상태로)
 function applyState(state) {
-  let status = false;
+  const vals = SYNC.mode === "shared" && SYNC.canSet ? Object.assign({}, state.values || {}) : localValues();
+  const values = !sameObj(vals, VALS);
+  VALS = vals;
+  let status = values && mergeAdded(); // 전체 체크에 추가한 항목
   for (const t of D.tasks) {
     const o = state.status && state.status[t.row];
     const s = o && o.i === t.item.slice(0, 300) && STATUSES.includes(o.s) ? o.s : t.base;
@@ -149,9 +152,6 @@ function applyState(state) {
   const L = state.launch === null || state.launch === undefined ? dnum(D.launch) : dnum(state.launch);
   const launch = L !== LAUNCH;
   LAUNCH = L;
-  const vals = SYNC.mode === "shared" && SYNC.canSet ? Object.assign({}, state.values || {}) : localValues();
-  const values = !sameObj(vals, VALS);
-  VALS = vals;
   return { status, launch, values };
 }
 function setMode(m) {
@@ -296,6 +296,8 @@ function dyn(key) {
     default: return { v: "" };
   }
 }
+// 2026-09-28 (월)
+const dlabel = (n) => `${dstr(n)} (${"일월화수목금토"[new Date(n * DAY).getUTCDay()]})`;
 // "D-126 ~ D-120" → [-126, -120]
 function weekRange(s) {
   const m = String(s).match(/D[+-]\d+|D-DAY/g);
@@ -318,6 +320,8 @@ function start(data) {
   $("app").hidden = false;
   $("title").textContent = D.title;
   D.tasks.forEach((t) => (t.base = t.status)); // 엑셀에 적힌 상태 (저장된 값이 없을 때 씀)
+  D.baseTasks = D.tasks.slice();                 // 엑셀 업무 (추가한 항목은 이 사이에 끼워 넣음)
+  if (D.tiktok) setTikTok(tiktokFromCSV(D.tiktok.csv || ""), "loading");
   LAUNCH = dnum(D.launch);
   $("meta").innerHTML = `자료 기준 <b>${esc(D.asOf)}</b> · 런칭일 <b id="metaLaunch"></b> · <span id="syncState" class="sync wait">${MODE_LABEL.wait}</span>`;
   $("metaLaunch").textContent = dyn("launchShow").v;
@@ -333,6 +337,7 @@ function start(data) {
   window.addEventListener("hashchange", () => show(location.hash.slice(1)));
   show(location.hash.slice(1));
   pull();
+  loadTikTok();
   setInterval(() => { if (!document.hidden) pull(); }, 60000); // 다른 사람이 바꾼 내용을 1분마다 반영
   document.addEventListener("visibilitychange", () => { if (!document.hidden) pull(); });
 }
@@ -425,7 +430,7 @@ function liveRow(b, r, isTotal) {
   if (b.weeks && si > 0 && !isTotal) {
     const w = weekRange(cellText(r[b.columns.indexOf("런칭일 기준")]));
     if (w && LAUNCH !== null) {
-      out[si] = dstr(LAUNCH + w[0]); out[ei] = dstr(LAUNCH + w[1]);
+      out[si] = dlabel(LAUNCH + w[0]); out[ei] = dlabel(LAUNCH + w[1]);
       const T = todayNum();
       now = LAUNCH + w[0] <= T && T <= LAUNCH + w[1];
     } else { out[si] = ""; out[ei] = ""; }
@@ -443,6 +448,7 @@ function tableBlock(b) {
     }).join("")}</tr>`;
   };
   return `<section class="block">${b.title ? `<h3>${esc(b.title)}</h3>` : ""}
+    ${b.weeks && LAUNCH === null ? `<p class="tbl-hint">런칭일을 넣으면 주간 시작·주간 종료에 날짜가 나와요.</p>` : ""}
     <div class="tbl-wrap"><table class="tbl${b.weeks ? " weeks" : ""}">
       <thead><tr>${b.columns.map((c, i) => `<th class="${numeric[i] ? "num" : ""}">${esc(c)}</th>`).join("")}</tr></thead>
       <tbody>${b.rows.map((r) => tr(r)).join("")}</tbody>
@@ -454,7 +460,7 @@ function notesBlock(b) {
   return items.length ? `<section class="block notes"><ul>${items.map((t) => `<li>${rich(t)}</li>`).join("")}</ul></section>` : "";
 }
 function kpiCard(k) {
-  if (k.dyn === "launch") {
+  if (k.dyn === "launch" || k.dyn === "launchShow") { // 런칭 현황·주차별 타임라인 모두 달력으로 입력
     return `<div class="kpi kpi-input"><label class="kpi-label" for="launchInput">${esc(k.label)}</label>
       <div class="date-row"><input type="date" id="launchInput" min="2000-01-01" max="2099-12-31" value="${LAUNCH === null ? "" : dstr(LAUNCH)}"${canEdit() ? "" : " disabled"}>
       <button type="button" id="launchClear" class="clear"${LAUNCH === null ? " hidden" : ""}>지우기</button></div>
@@ -464,8 +470,9 @@ function kpiCard(k) {
   return `<div class="kpi${r.alert ? " alert" : ""}"><span class="kpi-label">${esc(k.label)}</span><b class="kpi-value${String(r.v).length > 10 ? " long" : ""}"${k.dyn ? ` data-dyn="${k.dyn}"` : ""}>${r.v === "" ? '<span class="empty">–</span>' : esc(fmt(r.v))}</b>${k.sub ? `<span class="kpi-sub">${esc(k.sub)}</span>` : ""}</div>`;
 }
 function kpisBlock(b) {
+  const hasInput = b.items.some((k) => k.dyn === "launch" || k.dyn === "launchShow"); // 바로 입력할 수 있으면 '입력하러 가기'는 뺌
   return `<section class="block">${b.title ? `<h3>${esc(b.title)}</h3>` : ""}<div class="kpis">${b.items.map(kpiCard).join("")}</div>
-    ${b.link ? `<button type="button" class="golaunch">${esc(b.link)} →</button>` : ""}</section>`;
+    ${b.link && !hasInput ? `<button type="button" class="golaunch">${esc(b.link)} →</button>` : ""}</section>`;
 }
 /* ── 런칭 전 물량 배정 (제품 점검): 컬러별 누적 입고 → 수량
    엑셀 수식 그대로: 판매 가능 I = 누적 입고 − (불량~사은품), 미배정 K = 판매 가능 − 판매 배정, 점검 결과 L 단계 문구.
@@ -702,8 +709,10 @@ function renderTasks(tab, el) {
     <section class="spanel" id="sPanel">
       <div class="spanel-head" id="sHead"></div>
       <p class="legend">우선도 ${chip("핵심", "p-core")} 다음 단계 전에 꼭 확인 ${chip("실행", "p-run")} 일반 업무 ${chip("선택", "p-opt")} 채널·계약에 따라 결정 · 머리줄의 칸을 눌러 엑셀처럼 거를 수 있어요</p>
+      <div id="tAdd"></div>
       <div id="tList"></div>
     </section>`;
+  addFormStage = undefined; // 탭을 다시 열면 추가 칸도 다시 그림
   $("sTabs").addEventListener("click", (e) => {
     const b = e.target.closest(".stab");
     if (!b || b.dataset.stage === f.stage) return;
@@ -719,7 +728,14 @@ function renderTasks(tab, el) {
     renderStage();
   });
   // 상태 버튼: 한 번 누르면 바로 바뀌고 저장. 그 줄과 단계 탭·머리말 숫자만 고쳐서 보던 자리가 그대로
+  $("tAdd").addEventListener("submit", (e) => { e.preventDefault(); addTask(e.target); });
+  $("tAdd").addEventListener("change", (e) => {
+    if (e.target.id === "addStage") { addFormStage = null; renderAddForm(e.target.value); }
+    if (e.target.id === "addPart") fillSubs();
+  });
   $("tList").addEventListener("click", (e) => {
+    const del = e.target.closest(".del[data-del]");
+    if (del) { deleteTask(D.tasks.find((x) => x.row === +del.dataset.del)); return; }
     const b = e.target.closest(".stsel button");
     if (!b) return;
     const t = D.tasks.find((x) => x.row === +b.closest("tr").dataset.row);
@@ -746,11 +762,112 @@ function renderTasks(tab, el) {
   renderStage();
 }
 
+
+/* ── 전체 체크: 새 항목 추가 ──
+   엑셀처럼 부문·세부 분류·실행 항목·완료 기준·시작 D·마감 D·우선도를 넣으면 같은 세부 분류 맨 아래에 들어가고,
+   착수 주·마감 주(엑셀 E·F: SIGN(D)×ROUNDUP(|D|/7)), 시작일·마감일·일정과 모든 집계에 같이 반영됩니다.
+   담당·채널 / 유형은 같은 세부 분류에서 가장 많이 쓴 값을 따릅니다. 입력 칸 값('task:번호')으로 저장 ── */
+const TASK_RE = /^task:(\d+)$/;
+let addFormStage;
+const wkOf = (d) => (d === "" ? "" : String(Math.sign(+d) * Math.ceil(Math.abs(+d) / 7) || 0));
+const dOk = (v) => v === "" || (/^-?\d+$/.test(v) && Math.abs(+v) <= 3650); // 엑셀 데이터 유효성: 정수
+function addedTasks() {
+  const stages = new Set(D.baseTasks.map((t) => t.stage));
+  return Object.keys(VALS).filter((k) => TASK_RE.test(k) && VALS[k]).map((k) => {
+    let o;
+    try { o = JSON.parse(VALS[k]); } catch (e) { return null; }
+    if (!o || !o.item || !stages.has(o.stage)) return null;
+    const sd = dOk(String(o.sd ?? "")) ? String(o.sd ?? "") : "", ed = dOk(String(o.ed ?? "")) ? String(o.ed ?? "") : "";
+    return { row: +TASK_RE.exec(k)[1], added: true, stage: o.stage, part: o.part || "", sub: o.sub || "", item: o.item, done: o.done || "",
+      sd, ed, sw: wkOf(sd), ew: wkOf(ed), prio: o.prio || "실행", owner: o.owner || "", channel: o.channel || "공통", kind: "추가", status: "대기", base: "대기" };
+  }).filter(Boolean).sort((a, b) => a.row - b.row);
+}
+// 엑셀 업무 사이에 끼워 넣기: 같은 단계·부문·세부 분류 맨 아래 → 없으면 같은 부문 → 없으면 단계 맨 아래
+function mergeAdded() {
+  const old = new Map(D.tasks.filter((t) => t.added).map((t) => [t.row, t]));
+  const list = D.baseTasks.slice();
+  for (const a of addedTasks()) {
+    if (old.has(a.row)) a.status = old.get(a.row).status;
+    const last = (f) => { for (let j = list.length - 1; j >= 0; j--) if (f(list[j])) return j; return -1; };
+    let i = last((t) => t.stage === a.stage && t.part === a.part && t.sub === a.sub);
+    if (i < 0) i = last((t) => t.stage === a.stage && t.part === a.part);
+    if (i < 0) i = last((t) => t.stage === a.stage);
+    list.splice(i < 0 ? list.length : i + 1, 0, a);
+  }
+  const sig = (l) => l.map((t) => t.row).join(",");
+  const changed = sig(list) !== sig(D.tasks);
+  D.tasks = list;
+  return changed;
+}
+const mostUsed = (arr) => { const c = {}; arr.filter(Boolean).forEach((v) => (c[v] = (c[v] || 0) + 1)); return Object.keys(c).sort((a, b) => c[b] - c[a])[0] || ""; };
+function renderAddForm(pick) {
+  const f = F.tasks;
+  addFormStage = f.stage;
+  const st = f.stage || pick || stageList()[0];
+  const parts = uniq(D.tasks.filter((t) => t.stage === st).map((t) => t.part));
+  $("tAdd").innerHTML = `<form class="addrow" id="addForm" autocomplete="off">
+    <b class="addrow-t">새 항목 추가</b>
+    ${f.stage ? "" : `<select name="stage" id="addStage" aria-label="런칭 단계">${stageList().map((s) => `<option${s === st ? " selected" : ""}>${esc(s)}</option>`).join("")}</select>`}
+    <select name="part" id="addPart" aria-label="부문">${parts.map((p) => `<option>${esc(p)}</option>`).join("")}</select>
+    <input name="sub" id="addSub" list="addSubs" placeholder="세부 분류" maxlength="30" aria-label="세부 분류"><datalist id="addSubs"></datalist>
+    <input name="item" class="grow" placeholder="실행 항목 (예: 상세페이지 수정)" maxlength="120" aria-label="실행 항목">
+    <input name="done" class="grow" placeholder="완료 기준 (선택)" maxlength="200" aria-label="완료 기준">
+    <input name="sd" class="dnum" inputmode="numeric" placeholder="시작 D" maxlength="5" aria-label="시작 D (런칭일 기준, 전이면 -)">
+    <input name="ed" class="dnum" inputmode="numeric" placeholder="마감 D" maxlength="5" aria-label="마감 D (런칭일 기준, 전이면 -)">
+    <select name="prio" aria-label="우선도"><option>핵심</option><option selected>실행</option><option>선택</option></select>
+    <button type="submit">추가</button>
+  </form>
+  <p class="addrow-help">시작 D·마감 D는 런칭일 기준 날짜예요 (예: 30일 전 = -30, 당일 = 0). 비워 두면 일정이 '날짜 누락'으로 보여요.</p>`;
+  fillSubs();
+}
+function fillSubs() {
+  const form = $("addForm");
+  if (!form) return;
+  const st = form.stage ? form.stage.value : F.tasks.stage, part = form.part.value;
+  const subs = uniq([...D.tasks.filter((t) => t.stage === st && t.part === part), ...D.tasks.filter((t) => t.part === part)].map((t) => t.sub));
+  $("addSubs").innerHTML = subs.map((s) => `<option value="${esc(s)}">`).join("");
+  form.sub.value = subs[0] || "";
+}
+function addTask(form) {
+  if (!canEdit()) { toast(SYNC.mode === "wait" ? "불러오는 중이에요. 잠시 후 다시 눌러 주세요" : "연결이 안 돼서 추가할 수 없어요", true); return; }
+  const v = (n) => (form[n] ? form[n].value.replace(/\s+/g, " ").trim() : "");
+  const o = { stage: form.stage ? v("stage") : F.tasks.stage, part: v("part"), sub: v("sub").slice(0, 30), item: v("item").slice(0, 120), done: v("done").slice(0, 200), sd: v("sd").replace(/^\+/, ""), ed: v("ed").replace(/^\+/, ""), prio: v("prio") };
+  if (!o.item) { toast("실행 항목을 넣어 주세요", true); form.item.focus(); return; }
+  if (!dOk(o.sd) || !dOk(o.ed)) { toast("시작 D·마감 D는 숫자로 넣어 주세요 (예: -30)", true); (dOk(o.sd) ? form.ed : form.sd).focus(); return; }
+  const grp = D.tasks.filter((t) => t.stage === o.stage && t.part === o.part && t.sub === o.sub);
+  const near = grp.length ? grp : D.tasks.filter((t) => t.stage === o.stage && t.part === o.part);
+  o.owner = mostUsed(near.map((t) => t.owner));
+  o.channel = mostUsed(near.map((t) => t.channel)) || "공통";
+  const id = Date.now(), name = "task:" + id;
+  VALS[name] = JSON.stringify(o);
+  mergeAdded();
+  ["item", "done", "sd", "ed"].forEach((n) => (form[n].value = ""));
+  refreshRows();
+  const tr = $("tBody").querySelector(`tr[data-row="${id}"]`);
+  if (tr) { tr.scrollIntoView({ block: "center" }); tr.classList.add("flash"); }
+  saveValue(name);
+  flushValue(name);
+  if (!valuesShared()) toast(tr ? "추가했어요 · 이 기기에만 저장" : "추가했어요 · 지금 필터에 맞지 않아 안 보여요");
+  else if (!tr) toast("추가했어요 · 지금 필터에 맞지 않아 안 보여요");
+}
+function deleteTask(t) {
+  if (!t || !t.added || !canEdit()) return;
+  if (!confirm(`'${t.item}' 항목을 지울까요?`)) return;
+  const name = "task:" + t.row;
+  VALS[name] = "";
+  mergeAdded();
+  refreshRows();
+  saveValue(name);
+  flushValue(name);
+  if (!valuesShared()) toast("지웠어요 · 이 기기에만 저장");
+}
+
 function visibleCols() { return TCOLS.filter((c) => !c.allOnly || !F.tasks.stage); }
 
 // 단계를 바꿀 때: 머리줄(필터 목록)까지 다시 그림
 function renderStage() {
   const f = F.tasks;
+  if (addFormStage !== f.stage) renderAddForm();
   const scope = D.tasks.filter((t) => !f.stage || t.stage === f.stage);
   const cols = visibleCols();
   const width = cols.reduce((a, c) => a + c.w, 0);
@@ -823,7 +940,7 @@ function taskCell(t, c) {
     case "sdate": case "edate": return `<span class="dt" title="${esc(v)}"><small>${esc(v.slice(0, 4))}</small>${esc(v.slice(5))}</span>`;
     case "sched": return SCHED_CLS[v] ? chip(v, SCHED_CLS[v]) : esc(v);
     case "prio": return chip(v, PRIO_CLS[v]);
-    case "kind": return v === "기존" ? `<span class="muted">${esc(v)}</span>` : chip(v, KIND_CLS[v]);
+    case "kind": return v === "기존" ? `<span class="muted">${esc(v)}</span>` : chip(v, KIND_CLS[v]) + (t.added ? `<button type="button" class="del" data-del="${t.row}" title="추가한 항목 지우기">지우기</button>` : "");
     case "orig": return chip(v, STATUS_CLS[v] || "");
     case "ref": return t.refRow ? `<button type="button" class="ref" data-row="${t.refRow}" title="플랜 대조 ${esc(v)}행 보기">${esc(v)}</button>` : esc(v);
     case "done": return mark(v.replace(/\s*\n\s*/g, " "), q("done"));
@@ -934,11 +1051,86 @@ function renderGanttList() {
     (list.length ? `<div class="gantt">${head}${rows}</div>` : `<p class="empty-msg">조건에 맞는 업무가 없어요.</p>`);
 }
 
+/* ── 제휴 후보: 틱톡은 구글 시트 '틱톡 인플루언서' 탭에서 바로 불러옴 (강아지·고양이 표가 나란히 있는 탭).
+   못 불러오면 자료에 넣어 둔 사본을 씀. 연락처 칸은 보여 주지 않음 ── */
+let TT_STATE = "";
+function parseCSV(t) {
+  const R = []; let r = [], c = "", q = false;
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (q) { if (ch === '"') { if (t[i + 1] === '"') { c += '"'; i++; } else q = false; } else c += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === ",") { r.push(c); c = ""; }
+    else if (ch === "\n" || ch === "\r") { if (ch === "\r" && t[i + 1] === "\n") i++; r.push(c); R.push(r); r = []; c = ""; }
+    else c += ch;
+  }
+  if (c || r.length) { r.push(c); R.push(r); }
+  return R;
+}
+// 68.8K → 68800, 2.5M → 2500000, 9,535 → 9535
+function kNum(s) {
+  const m = /^([\d.,]+)\s*([KkMm만]?)/.exec(String(s).trim());
+  if (!m) return "";
+  const n = parseFloat(m[1].replace(/,/g, "")) * ({ K: 1e3, M: 1e6, 만: 1e4 }[m[2].toUpperCase()] || 1);
+  return isFinite(n) ? String(Math.round(n)) : "";
+}
+function tiktokFromCSV(text) {
+  const R = parseCSV(text || "");
+  const hi = R.findIndex((r) => r.map((x) => x.trim()).includes("번호") && r.map((x) => x.trim()).includes("채널명"));
+  if (hi < 0) return [];
+  const H = R[hi].map((x) => x.trim()), top = R[hi - 1] || [];
+  const starts = H.map((h, i) => (h === "번호" ? i : -1)).filter((i) => i >= 0);
+  const out = [];
+  starts.forEach((s, n) => {
+    const e = n + 1 < starts.length ? starts[n + 1] : H.length;
+    const col = (names) => { for (let i = s; i < e; i++) if (names.includes(H[i])) return i; return -1; };
+    const C = { name: col(["채널명"]), link: col(["주소"]), mem: col(["팔로워", "팔로워 수", "구독자 수"]), size: col(["크기"]), breed: col(["견종", "묘종"]), grade: col(["등급"]), contact: col(["컨텍 포인트", "컨택 포인트"]) };
+    const memo = C.contact >= 0 && C.contact + 1 < e && !H[C.contact + 1] ? C.contact + 1 : -1; // 머리말 없는 메모 칸
+    const pet = String(top[s] || "").trim() || (C.breed >= 0 && H[C.breed] === "묘종" ? "고양이" : "강아지");
+    for (let r = hi + 1; r < R.length; r++) {
+      const g = (i) => (i >= 0 ? String(R[r][i] || "").trim() : "");
+      const name = g(C.name);
+      if (!name) continue;
+      const row = { channel: "틱톡", name, pet, members: kNum(g(C.mem)), size: [g(C.size), g(C.breed)].filter(Boolean).join(" · "),
+        grade: [g(C.grade) ? "등급 " + g(C.grade) : "", g(memo)].filter(Boolean).join(" · "), link: /^https?:\/\//.test(g(C.link)) ? g(C.link) : "",
+        srcTab: D.tiktok.tab, srcRow: String(r + 1), srcHref: s < 26 ? `${D.tiktok.edit}&range=${String.fromCharCode(65 + s)}${r + 1}` : D.tiktok.edit };
+      out.push(Object.fromEntries(Object.entries(row).filter(([, v]) => v !== "")));
+    }
+  });
+  return out;
+}
+// 틱톡 줄만 바꿔 끼움 (원래 틱톡이 있던 자리에)
+function setTikTok(list, state) {
+  TT_STATE = state;
+  if (!list.length) return false;
+  const at = D.partners.findIndex((p) => p.channel === "틱톡");
+  const before = at < 0 ? D.partners.length : D.partners.slice(0, at).filter((p) => p.channel !== "틱톡").length;
+  const base = D.partners.filter((p) => p.channel !== "틱톡");
+  D.partners = [...base.slice(0, before), ...list, ...base.slice(before)];
+  return true;
+}
+async function loadTikTok() {
+  if (!D.tiktok || !D.tiktok.url) return;
+  let ok = false;
+  try {
+    const r = await fetch(D.tiktok.url, { cache: "no-store" });
+    const text = r.ok ? await r.text() : "";
+    ok = !/^\s*</.test(text) && setTikTok(tiktokFromCSV(text), "live"); // 로그인 화면 등은 무시
+  } catch (e) { /* 사본 그대로 */ }
+  if (!ok) TT_STATE = "snap";
+  if (curTab && curTab.id === "partners") {
+    const typing = document.activeElement && document.activeElement.id === "pQ";
+    if (typing) renderPartnerList(); else renderPartners(curTab, $("tabBody"));
+  }
+}
+const ttNote = () => (TT_STATE === "live" ? "틱톡은 구글 시트 '틱톡 인플루언서' 탭에서 바로 불러온 목록이에요. 시트에 추가하면 여기에도 나와요."
+  : TT_STATE === "snap" ? "틱톡은 구글 시트 '틱톡 인플루언서' 탭의 사본이에요. 지금은 시트를 불러오지 못했어요." : "틱톡 목록을 구글 시트에서 불러오는 중이에요…");
+
 /* ── 제휴 후보 ── */
 function renderPartners(tab, el) {
   const f = F.partners;
   const channels = uniq(D.partners.map((p) => p.channel));
-  el.innerHTML = `${notesBlock({ items: tab.notes })}
+  el.innerHTML = `${notesBlock({ items: [...(tab.notes || []), D.tiktok ? ttNote() : ""] })}
     <div class="seg-row" id="pChannel">${[["", "전체", D.partners.length], ...channels.map((c) => [c, c, D.partners.filter((p) => p.channel === c).length])]
       .map(([v, t, n]) => `<button type="button" data-v="${esc(v)}" aria-pressed="${f.channel === v}">${esc(t)} <span>${n}</span></button>`).join("")}</div>
     <div class="filters">
