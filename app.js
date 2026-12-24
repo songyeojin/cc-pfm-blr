@@ -63,7 +63,7 @@ if (saved) unlock(saved, !!localStorage.getItem(PASS_KEY), true);
 /* ── 공통 ── */
 let D = null;
 const F = {
-  tasks: { stage: "", part: "", prio: "", kind: "", q: "" },
+  tasks: { stage: null, part: "", prio: "", kind: "", q: "" },
   gantt: { stage: "", prio: "", q: "" },
   partners: { channel: "", pet: "", q: "", sort: "members" },
   plan: { cat: "", how: "", q: "" },
@@ -120,7 +120,9 @@ function go(id) {
 }
 
 function show(id) {
-  const tab = D.tabs.find((t) => t.id === id) || D.tabs[0];
+  const [tid, sub] = (id || "").split("-");
+  const tab = D.tabs.find((t) => t.id === tid) || D.tabs[0];
+  if (tab.id === "tasks" && sub) F.tasks.stage = sub === "all" ? "" : stageList().find((x) => x.startsWith(sub)) ?? F.tasks.stage;
   document.querySelectorAll(".tab").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === tab.id));
   const bar = $("tabs"), cur = bar.querySelector('[aria-selected="true"]');
   if (cur.offsetLeft < bar.scrollLeft || cur.offsetLeft + cur.offsetWidth > bar.scrollLeft + bar.clientWidth) bar.scrollLeft = cur.offsetLeft - 16;
@@ -179,28 +181,82 @@ function taskMatch(t, f) {
     (!f.kind || t.kind === f.kind) &&
     (!q || [t.item, t.done, t.memo, t.part, t.sub, t.owner, t.channel].join(" ").toLowerCase().includes(q));
 }
+// 런칭 단계 탭: 엑셀 "분야별 진행 상황" 표의 대상·완료율·핵심 잔여·완료 기준을 함께 보여 줌
+function stageRow(stage) {
+  const b = D.tabs.find((t) => t.id === "overview").blocks.find((x) => x.progress && x.columns[0] === "분야");
+  const r = stage ? b.rows.find((x) => cellText(x[0]) === stage) : b.total;
+  const col = (name) => (r ? cellText(r[b.columns.indexOf(name)]) : "");
+  return { total: col("대상"), rate: col("완료율"), core: col("핵심 잔여"), goal: stage ? col("분야별 완료 기준") : "" };
+}
+function stageKey(stage) { return stage ? stage.slice(0, 2) : "all"; }
 function renderTasks(tab, el) {
   const f = F.tasks;
-  el.innerHTML = `<div class="filters">
-      ${select("fStage", "런칭 단계", stageList(), f.stage)}
-      ${select("fPart", "부문", uniq(D.tasks.map((t) => t.part)), f.part)}
-      ${select("fPrio", "우선도", ["핵심", "실행", "선택"].filter((p) => D.tasks.some((t) => t.prio === p)), f.prio)}
-      ${select("fKind", "반영 구분", uniq(D.tasks.map((t) => t.kind)), f.kind)}
-      ${search("fQ", "업무 이름, 완료 기준, 담당", f.q)}
-    </div>
-    <p class="legend">우선도 ${chip("핵심", "p-core")} 다음 단계 전에 꼭 확인 ${chip("실행", "p-run")} 일반 업무 ${chip("선택", "p-opt")} 채널·계약에 따라 결정</p>
-    <div id="tList"></div>`;
-  bindFilters(f, { fStage: "stage", fPart: "part", fPrio: "prio", fKind: "kind", fQ: "q" }, renderTaskList);
+  if (f.stage === null) f.stage = stageList()[0];
+  el.innerHTML = `<div class="stabs" id="sTabs" role="tablist" aria-label="런칭 단계"></div>
+    <section class="spanel" id="sPanel">
+      <div class="spanel-head" id="sHead"></div>
+      <div class="filters">
+        <span id="fPartBox"></span>
+        ${select("fPrio", "우선도", ["핵심", "실행", "선택"].filter((p) => D.tasks.some((t) => t.prio === p)), f.prio)}
+        ${select("fKind", "반영 구분", uniq(D.tasks.map((t) => t.kind)), f.kind)}
+        ${search("fQ", "업무 이름, 완료 기준, 담당", f.q)}
+      </div>
+      <p class="legend">우선도 ${chip("핵심", "p-core")} 다음 단계 전에 꼭 확인 ${chip("실행", "p-run")} 일반 업무 ${chip("선택", "p-opt")} 채널·계약에 따라 결정</p>
+      <div id="tList"></div>
+    </section>`;
+  $("sTabs").addEventListener("click", (e) => {
+    const b = e.target.closest(".stab");
+    if (!b || b.dataset.stage === f.stage) return;
+    f.stage = b.dataset.stage;
+    history.replaceState(null, "", "#tasks-" + stageKey(f.stage));
+    renderTaskList();
+    const top = $("sTabs").getBoundingClientRect().top;
+    if (top < 50) scrollBy({ top: top - 56 });
+  });
+  bindFilters(f, { fPrio: "prio", fKind: "kind", fQ: "q" }, renderTaskList);
   renderTaskList();
 }
 function renderTaskList() {
   const f = F.tasks;
+  const filtering = !!(f.part || f.prio || f.kind || f.q);
+  // 단계 탭 (검색·거르기 중이면 탭마다 맞는 개수)
+  const tabs = [...stageList(), ""];
+  $("sTabs").innerHTML = tabs.map((st) => {
+    const all = D.tasks.filter((t) => !st || t.stage === st);
+    const n = filtering ? all.filter((t) => taskMatch(t, { ...f, stage: st })).length : all.length;
+    const no = st ? st.slice(0, 2) : "", name = st ? st.slice(3) : "전체";
+    return `<button type="button" class="stab${filtering && !n ? " zero" : ""}" role="tab" data-stage="${esc(st)}" aria-selected="${st === f.stage}">
+      <span class="stab-top"><span class="stab-no">${no || "ALL"}</span><span class="stab-n">${n}</span></span><span class="stab-name">${esc(name)}</span></button>`;
+  }).join("");
+  const bar = $("sTabs"), cur = bar.querySelector('[aria-selected="true"]');
+  if (cur && (cur.offsetLeft < bar.scrollLeft || cur.offsetLeft + cur.offsetWidth > bar.scrollLeft + bar.clientWidth)) bar.scrollLeft = cur.offsetLeft - 24;
+
+  // 단계 머리말
+  const st = stageRow(f.stage), rate = parseFloat(st.rate) || 0;
+  $("sHead").innerHTML = `<div class="spanel-title">${f.stage ? `<span class="spanel-no">${esc(f.stage.slice(0, 2))}</span>` : ""}<h3>${esc(f.stage ? f.stage.slice(3) : "전체 단계")}</h3></div>
+    ${st.goal ? `<p class="spanel-goal"><span class="lbl">완료 기준</span>${esc(st.goal)}</p>` : ""}
+    <div class="spanel-stats">
+      <span><b>${esc(st.total)}</b>개 업무</span>
+      <span>핵심 잔여 <b>${esc(st.core)}</b></span>
+      <span class="spanel-rate">완료율 <span class="pbar"><i style="width:${rate}%"></i></span><b>${esc(st.rate)}</b></span>
+    </div>`;
+
+  // 부문 (이 단계에 있는 것만)
+  const parts = uniq(D.tasks.filter((t) => !f.stage || t.stage === f.stage).map((t) => t.part));
+  if (f.part && !parts.includes(f.part)) f.part = "";
+  $("fPartBox").outerHTML = `<span id="fPartBox" class="fld-box">${select("fPart", "부문", parts, f.part)}</span>`;
+  bindFilters(f, { fPart: "part" }, renderTaskList);
+
+  // 목록 (엑셀 순서 그대로)
   const list = D.tasks.filter((t) => taskMatch(t, f));
   const groups = new Map();
   list.forEach((t) => (groups.get(t.stage) || groups.set(t.stage, []).get(t.stage)).push(t));
-  $("tList").innerHTML = `<p class="count">${list.length}개 업무</p>` + (list.length ? [...groups].map(([stage, items]) => `
+  const count = filtering ? `<p class="count">조건에 맞는 업무 ${list.length}개</p>` : "";
+  $("tList").innerHTML = count + (!list.length ? `<p class="empty-msg">조건에 맞는 업무가 없어요.</p>` :
+    f.stage ? `<div class="cards">${list.map((t) => taskCard(t, f.q)).join("")}</div>` :
+    [...groups].map(([stage, items]) => `
     <section class="group"><h3>${esc(stage)} <span>${items.length}개 · 핵심 ${items.filter((t) => t.prio === "핵심").length}</span></h3>
-    <div class="cards">${items.map((t) => taskCard(t, f.q)).join("")}</div></section>`).join("") : `<p class="empty-msg">조건에 맞는 업무가 없어요.</p>`);
+    <div class="cards">${items.map((t) => taskCard(t, f.q)).join("")}</div></section>`).join(""));
 }
 function taskCard(t, q) {
   return `<article class="card task">

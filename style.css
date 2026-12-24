@@ -201,6 +201,56 @@ mark { background: #fff1a8; color: inherit; border-radius: 3px; padding: 0 1px; 
 .card.flash { animation: flash 2.4s ease-out; }
 @keyframes flash { 0%, 30% { background: #fff4c2; border-color: var(--hold); } 100% { background: var(--card); } }
 
+/* 전체 체크: 런칭 단계 폴더 탭 */
+.stabs {
+  display: flex; gap: 3px; overflow-x: auto; scrollbar-width: none; padding-top: 4px; align-items: flex-end;
+  background: linear-gradient(to top, var(--line) 1px, transparent 1px);
+}
+.stabs::-webkit-scrollbar { display: none; }
+.stab {
+  flex: 1 0 auto; display: flex; flex-direction: column; gap: 1px; min-width: 0;
+  padding: 7px 10px 8px; border: 1px solid var(--line); border-bottom: 0; border-radius: 10px 10px 0 0;
+  background: #ebe8e1; color: var(--muted); text-align: left; cursor: pointer; white-space: nowrap;
+  transition: background .15s;
+}
+.stab:hover { background: #e3dfd6; color: var(--ink2); }
+.stab-top { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.stab-no { letter-spacing: .02em; }
+.stab-n { min-width: 18px; padding: 0 5px; border-radius: 9px; background: rgba(255, 255, 255, .7); color: var(--muted); text-align: center; }
+.stab-name { font-size: 13.5px; font-weight: 650; letter-spacing: -.01em; }
+.stab[aria-selected="true"] {
+  background: var(--card); color: var(--ink); padding-bottom: 9px; margin-bottom: 0;
+  box-shadow: inset 0 3px 0 var(--ink); border-color: var(--line);
+}
+.stab[aria-selected="true"] .stab-no { color: var(--ink); }
+.stab[aria-selected="true"] .stab-n { background: var(--ink); color: #fff; }
+.stab.zero { opacity: .45; }
+.spanel {
+  background: var(--card); border: 1px solid var(--line); border-top: 0;
+  border-radius: 0 0 var(--radius) var(--radius); padding: 20px 22px 8px;
+}
+.spanel-head { padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--line); }
+.spanel-title { display: flex; align-items: center; gap: 10px; }
+.spanel-title h3 { margin: 0; font-size: 20px; letter-spacing: -.02em; }
+.spanel-no {
+  display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 10px;
+  background: var(--ink); color: #fff; font-weight: 800; font-size: 14px; font-variant-numeric: tabular-nums;
+}
+.spanel-goal { display: flex; gap: 10px; margin: 10px 0 0; font-size: 14.5px; color: var(--ink2); }
+.spanel-goal .lbl { padding-top: 2px; }
+.spanel-stats { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 10px; font-size: 13.5px; color: var(--muted); }
+.spanel-stats b { color: var(--ink); font-variant-numeric: tabular-nums; }
+.spanel-rate { display: inline-flex; align-items: center; gap: 6px; }
+.spanel-rate .pbar { margin: 0; }
+.fld-box { display: contents; }
+.spanel .cards { gap: 0; }
+.spanel .card { border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: 15px 2px; }
+.spanel .cards > .card:first-child { border-top: 0; }
+.spanel .card:hover { background: #fcfbf9; }
+.spanel .group { margin: 0 0 8px; }
+.spanel .group h3 { margin: 10px 0 2px; padding: 8px 0; border-bottom: 1.5px solid var(--ink); }
+.spanel .group .cards > .card:first-child { border-top: 0; }
+
 /* 업무별 일정 */
 .gantt { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
 .g-row { display: grid; align-items: center; min-height: 30px; border-bottom: 1px solid var(--soft); }
@@ -265,6 +315,13 @@ mark { background: #fff1a8; color: inherit; border-radius: 3px; padding: 0 1px; 
   .tbl.partners td.c-name { font-size: 15px; }
   .tbl.partners td.is-empty { display: none; }
   .desc { flex-direction: column; gap: 1px; }
+  .stab { flex: none; padding: 6px 9px 7px; }
+  .stab-name { font-size: 13px; }
+  .spanel { padding: 16px 14px 4px; }
+  .spanel-title h3 { font-size: 18px; }
+  .spanel-no { width: 30px; height: 30px; font-size: 13px; }
+  .spanel-goal { flex-direction: column; gap: 1px; font-size: 14px; }
+  .spanel .card { padding: 13px 0; }
 }
 @media print {
   .tabbar, #lockBtn, .filters, .seg-row { display: none; }
