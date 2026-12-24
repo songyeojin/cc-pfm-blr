@@ -254,6 +254,8 @@ function toast(msg, bad) {
     el.id = "toast"; el.setAttribute("role", "status"); el.setAttribute("aria-live", "polite");
     document.body.appendChild(el);
   }
+  if (!bad && performance.now() < (toast.badUntil || 0)) return; // 방금 뜬 빨간 안내를 늦게 온 '저장했어요'가 덮지 않게
+  toast.badUntil = bad ? performance.now() + 1500 : 0;
   el.textContent = msg;
   el.className = "toast show" + (bad ? " bad" : "");
   clearTimeout(toast.timer);
@@ -838,7 +840,7 @@ function addTask(form) {
   const near = grp.length ? grp : D.tasks.filter((t) => t.stage === o.stage && t.part === o.part);
   o.owner = mostUsed(near.map((t) => t.owner));
   o.channel = mostUsed(near.map((t) => t.channel)) || "공통";
-  const id = Date.now(), name = "task:" + id;
+  const id = Math.max(Date.now(), ...D.tasks.filter((t) => t.added).map((t) => t.row + 1)), name = "task:" + id; // 번호는 늘 새것
   VALS[name] = JSON.stringify(o);
   mergeAdded();
   ["item", "done", "sd", "ed"].forEach((n) => (form[n].value = ""));
