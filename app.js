@@ -2,7 +2,7 @@
    내용은 이 파일이나 저장소에 없고, 비밀번호를 아는 사람의 브라우저 안에서만 풀립니다. */
 
 const ITER = 600000;            // 비밀번호 → 열쇠 변환 반복 횟수 (tools/encrypt.mjs 와 같아야 함)
-const DATA_URL = "data.bin?v=1";
+const DATA_URL = "data.bin?v=2";
 const PASS_KEY = "report-pass";
 
 const $ = (id) => document.getElementById(id);
