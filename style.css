@@ -319,6 +319,39 @@ mark { background: #fff1a8; color: inherit; border-radius: 3px; padding: 0 1px; 
 .ttable td.c-sched .chip { padding: 0 5px; }
 .ttable .ref { word-break: keep-all; overflow-wrap: normal; padding: 1px 7px; font-size: 11.5px; font-variant-numeric: tabular-nums; max-width: 100%; color: var(--run); line-height: 1.35; }
 .ttable td.none { padding: 40px; text-align: center; color: var(--muted); }
+/* 상태 바꾸기: 엑셀 목록 5개를 세로로. 고른 것은 업무별 일정 막대와 같은 색 */
+.ttable td.c-status { padding-left: 4px; padding-right: 4px; }
+.stsel { display: flex; flex-direction: column; gap: 2px; }
+.stsel button {
+  display: block; width: 100%; padding: 2px 1px; border: 1px solid #dcd9d1; border-radius: 5px; background: #fff;
+  font-size: 11px; line-height: 1.25; font-weight: 500; color: #8a867e; white-space: nowrap; cursor: pointer; letter-spacing: -.02em;
+}
+.stsel button:hover { border-color: #233b50; color: #233b50; }
+.stsel button:focus-visible { outline: 2px solid #233b50; outline-offset: 1px; }
+.stsel button[aria-pressed="true"] { font-weight: 700; border-color: transparent; cursor: default; }
+.stsel button[aria-pressed="true"][data-st="대기"] { background: #bbd5e2; color: #233b50; }
+.stsel button[aria-pressed="true"][data-st="진행 중"] { background: #3477a6; color: #fff; }
+.stsel button[aria-pressed="true"][data-st="보류"] { background: #bf593c; color: #fff; }
+.stsel button[aria-pressed="true"][data-st="완료"] { background: #2b806c; color: #fff; }
+.stsel button[aria-pressed="true"][data-st="제외"] { background: #e3e7e9; color: #4f5d68; }
+/* 저장 상태 (머리 줄) */
+.meta .sync { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 600; }
+.meta .sync::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #b6b2aa; }
+.meta .sync.shared { color: var(--done); }
+.meta .sync.shared::before { background: var(--done); }
+.meta .sync.local { color: var(--hold); }
+.meta .sync.local::before { background: var(--hold); }
+.meta .sync.offline { color: var(--warn); }
+.meta .sync.offline::before { background: var(--warn); }
+.kpi-input input:disabled { opacity: .55; cursor: not-allowed; }
+/* 저장 알림 */
+.toast {
+  position: fixed; left: 50%; bottom: 24px; z-index: 50; transform: translate(-50%, 16px); max-width: calc(100vw - 32px);
+  padding: 10px 18px; border-radius: 999px; background: #233b50; color: #fff; font-size: 14px; font-weight: 600;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .18); opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast.bad { background: var(--warn); }
 .spanel-stats .hit { color: var(--ink); }
 .clear {
   border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 2px 10px;

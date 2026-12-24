@@ -2,7 +2,7 @@
    내용은 이 파일이나 저장소에 없고, 비밀번호를 아는 사람의 브라우저 안에서만 풀립니다. */
 
 const ITER = 600000;            // 비밀번호 → 열쇠 변환 반복 횟수 (tools/encrypt.mjs 와 같아야 함)
-const DATA_URL = "data.bin?v=4";
+const DATA_URL = "data.bin?v=5";
 const PASS_KEY = "report-pass";
 
 const $ = (id) => document.getElementById(id);
@@ -93,23 +93,133 @@ const dd = (n) => (n === "" || n === undefined ? "" : +n < 0 ? `D${n}` : +n === 
 const desc = (label, html) => `<p class="desc"><span class="lbl">${esc(label)}</span><span class="val">${html}</span></p>`;
 /* ── 런칭일·오늘: 엑셀 수식 그대로 계산 ──
    런칭 현황 C5(런칭일 입력), E5(=TODAY()), 전체 체크 K·L(시작일·마감일), M(일정),
-   업무별 일정 F(기간 점검)를 같은 규칙으로 계산합니다. 런칭일은 이 기기 브라우저에 저장됩니다. */
+   업무별 일정 F(기간 점검)를 같은 규칙으로 계산합니다. 런칭일과 상태는 아래 '저장'에서 모두와 나눕니다. */
 const LAUNCH_KEY = "report-launch";
 const DAY = 86400000;
 const dnum = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ""); return m && +m[1] >= 2000 && +m[1] <= 2099 ? Date.UTC(+m[1], +m[2] - 1, +m[3]) / DAY : null; };
 const dstr = (n) => (n === null || n === undefined ? "" : new Date(n * DAY).toISOString().slice(0, 10));
 const todayNum = () => { const d = new Date(); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY; };
 let LAUNCH = null;
-function loadLaunch() {
-  const s = localStorage.getItem(LAUNCH_KEY);
-  LAUNCH = s === null ? dnum(D.launch) : dnum(s); // 저장값이 없으면 엑셀에 적힌 런칭일
-}
 function setLaunch(s) {
   const n = s ? dnum(s) : null;
   if (s && n === null) return false; // 2000년 이전 등 엑셀에서도 막는 값
+  if (n === LAUNCH) return true;
   LAUNCH = n;
-  localStorage.setItem(LAUNCH_KEY, n === null ? "" : dstr(n));
+  saveLaunch();
   return true;
+}
+
+/* ── 상태: 엑셀 전체 체크 G열 목록 그대로. 바꾸면 모든 표가 같이 다시 계산됩니다 ── */
+const STATUSES = ["대기", "진행 중", "보류", "완료", "제외"];
+const active = (t) => t.status !== "제외"; // 엑셀: 제외는 대상에서 뺌
+const rate = (done, total) => (total ? Math.round((done / total) * 100) + "%" : "n.a."); // =IFERROR(완료/대상,"n.a.")
+
+/* ── 저장: 구글 앱스 스크립트의 '스크립트 속성'에 상태·런칭일을 저장해서 모두가 같은 화면을 봅니다.
+   시트에는 쓰지 않습니다. 스크립트가 아직 이 기능을 모르면 이 기기에만 저장합니다. ── */
+const LOCAL_STATUS_KEY = "report-status";
+// mode: wait(불러오는 중) | shared(모두에게 저장) | local(이 기기에만) | offline(연결 안 됨)
+const SYNC = { mode: "wait", pending: 0, chain: Promise.resolve(), launchTimer: null, launchWait: false, told: false };
+const MODE_LABEL = { wait: "불러오는 중…", shared: "모두와 같이 보는 중", local: "이 기기에만 저장 중", offline: "연결 안 됨" };
+const canEdit = () => SYNC.mode === "shared" || SYNC.mode === "local";
+const launchNote = () => ({ shared: "바꾸면 모두에게 저장됩니다", local: "이 기기에만 저장됩니다", offline: "연결이 안 돼서 지금은 바꿀 수 없어요", wait: "불러오는 중…" }[SYNC.mode]);
+
+async function api(body) {
+  const r = await fetch(D.sync.url, { method: "POST", body: JSON.stringify({ ...body, key: D.sync.key }) });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return r.json();
+}
+function localState() {
+  let status = {};
+  try { status = JSON.parse(localStorage.getItem(LOCAL_STATUS_KEY) || "{}") || {}; } catch (e) { /* 깨진 값은 무시 */ }
+  return { launch: localStorage.getItem(LAUNCH_KEY), status };
+}
+// 저장된 값 적용: 줄 번호와 항목 이름이 둘 다 맞을 때만 (엑셀이 바뀌어 줄이 밀리면 원래 상태로)
+function applyState(state) {
+  let status = false;
+  for (const t of D.tasks) {
+    const o = state.status && state.status[t.row];
+    const s = o && o.i === t.item.slice(0, 300) && STATUSES.includes(o.s) ? o.s : t.base;
+    if (t.status !== s) { t.status = s; status = true; }
+  }
+  const L = state.launch === null || state.launch === undefined ? dnum(D.launch) : dnum(state.launch);
+  const launch = L !== LAUNCH;
+  LAUNCH = L;
+  return { status, launch };
+}
+function setMode(m) {
+  SYNC.mode = m;
+  const el = $("syncState");
+  if (el) { el.textContent = MODE_LABEL[m]; el.className = "sync " + m; }
+  const msg = $("launchMsg"), inp = $("launchInput");
+  if (msg) msg.textContent = launchNote();
+  if (inp) inp.disabled = !canEdit();
+  if (m === "local" && !SYNC.told) { SYNC.told = true; toast("저장 기능이 연결되기 전이라, 바꾼 내용은 이 기기에만 저장돼요"); }
+}
+async function pull() {
+  if (!D.sync || !D.sync.url) { if (SYNC.mode === "wait") { setMode("local"); rerender(applyState(localState())); } return; }
+  if (SYNC.pending) return; // 저장 중에는 다음 기회에
+  try {
+    const r = await api({ action: "report-get" });
+    if (SYNC.pending) return;
+    if (r && r.ok && r.state) { if (SYNC.mode !== "shared") setMode("shared"); rerender(applyState(r.state)); }
+    else if (SYNC.mode === "wait" || SYNC.mode === "offline") { setMode("local"); rerender(applyState(localState())); } // 스크립트가 옛 버전이거나 키가 다름
+  } catch (e) {
+    if (SYNC.mode === "wait") setMode("offline");
+  }
+}
+// 저장은 한 번에 하나씩 차례로 (빠르게 여러 번 눌러도 순서가 섞이지 않게)
+function write(body) {
+  SYNC.pending++;
+  const run = SYNC.chain.then(async () => {
+    try {
+      const r = await api(body);
+      if (!r || !r.ok) throw new Error((r && r.error) || "save");
+      return r;
+    } catch (e) { return null; }
+  });
+  SYNC.chain = run;
+  return run.then((r) => {
+    SYNC.pending--;
+    if (r && r.state && !SYNC.pending) rerender(applyState(r.state)); // 다른 사람이 바꾼 것도 함께 반영
+    return !!r;
+  });
+}
+async function saveStatus(t) {
+  if (SYNC.mode === "local") {
+    const s = localState().status;
+    if (t.status === t.base) delete s[t.row]; else s[t.row] = { i: t.item.slice(0, 300), s: t.status };
+    localStorage.setItem(LOCAL_STATUS_KEY, JSON.stringify(s));
+    toast(`'${t.status}'(으)로 바꿨어요 · 이 기기에만 저장`);
+    return true;
+  }
+  toast("저장 중…");
+  const ok = await write({ action: "report-status", row: t.row, item: t.item, status: t.status });
+  toast(ok ? `'${t.status}'(으)로 저장했어요` : "저장하지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요", !ok);
+  return ok;
+}
+function saveLaunch() {
+  const v = LAUNCH === null ? "" : dstr(LAUNCH);
+  if (SYNC.mode === "local") { localStorage.setItem(LAUNCH_KEY, v); return; }
+  if (SYNC.mode !== "shared") return;
+  clearTimeout(SYNC.launchTimer);
+  if (!SYNC.launchWait) { SYNC.launchWait = true; SYNC.pending++; } // 날짜를 고르는 동안 불러오기가 덮어쓰지 않게
+  SYNC.launchTimer = setTimeout(() => {
+    const done = write({ action: "report-launch", launch: LAUNCH === null ? "" : dstr(LAUNCH) });
+    SYNC.launchWait = false; SYNC.pending--;
+    done.then((ok) => toast(ok ? "런칭일을 저장했어요" : "런칭일을 저장하지 못했어요. 다시 넣어 주세요", !ok));
+  }, 700);
+}
+function toast(msg, bad) {
+  let el = $("toast");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "toast"; el.setAttribute("role", "status"); el.setAttribute("aria-live", "polite");
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.className = "toast show" + (bad ? " bad" : "");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => el.classList.remove("show"), bad ? 5000 : 2200);
 }
 // 전체 체크 M열 "일정"
 function sched(t) {
@@ -169,10 +279,11 @@ function start(data) {
   $("lock").hidden = true;
   $("app").hidden = false;
   $("title").textContent = D.title;
-  loadLaunch();
-  $("meta").innerHTML = `자료 기준 <b>${esc(D.asOf)}</b> · 런칭일 <b id="metaLaunch"></b>`;
+  D.tasks.forEach((t) => (t.base = t.status)); // 엑셀에 적힌 상태 (저장된 값이 없을 때 씀)
+  LAUNCH = dnum(D.launch);
+  $("meta").innerHTML = `자료 기준 <b>${esc(D.asOf)}</b> · 런칭일 <b id="metaLaunch"></b> · <span id="syncState" class="sync wait">${MODE_LABEL.wait}</span>`;
   $("metaLaunch").textContent = dyn("launchShow").v;
-  $("foot").textContent = "엑셀 보고 자료를 그대로 옮긴 화면입니다. 원본이 바뀌면 다시 반영해야 합니다.";
+  $("foot").textContent = "엑셀 보고 자료를 옮긴 화면입니다. 상태와 런칭일은 이 화면에서 바꿀 수 있고, 그 밖의 내용은 원본이 바뀌면 다시 반영해야 합니다.";
   $("tabs").innerHTML = D.tabs.map((t) => `<button type="button" class="tab" role="tab" data-tab="${t.id}">${esc(t.name)}</button>`).join("");
   $("tabs").addEventListener("click", (e) => {
     const b = e.target.closest(".tab");
@@ -183,6 +294,22 @@ function start(data) {
   window.addEventListener("resize", setBarH);
   window.addEventListener("hashchange", () => show(location.hash.slice(1)));
   show(location.hash.slice(1));
+  pull();
+  setInterval(() => { if (!document.hidden) pull(); }, 60000); // 다른 사람이 바꾼 내용을 1분마다 반영
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) pull(); });
+}
+
+// 저장된 값을 불러온 뒤: 지금 보고 있는 탭만 다시 그림 (입력 중인 칸은 그대로)
+function rerender(ch) {
+  if (!ch || (!ch.status && !ch.launch) || !curTab) return;
+  $("metaLaunch").textContent = dyn("launchShow").v;
+  if (curTab.id === "tasks") ch.launch ? renderStage() : refreshRows();
+  else if (curTab.id === "gantt") refreshGantt();
+  else if (curTab.blocks) {
+    refreshLive();
+    const inp = $("launchInput");
+    if (inp && document.activeElement !== inp) { inp.value = LAUNCH === null ? "" : dstr(LAUNCH); $("launchClear").hidden = LAUNCH === null; }
+  }
 }
 
 function go(id) {
@@ -218,19 +345,41 @@ function cellHTML(v, col, b) {
   if (STATUS_CLS[t]) return chip(t);
   if (b.progress && col === "완료율") {
     const p = Math.max(0, Math.min(100, parseFloat(t) || 0));
-    return `<span class="pbar"><i style="width:${p}%"></i></span><span class="pnum">${esc(/%$/.test(t) ? t : p + "%")}</span>`;
+    return `<span class="pbar"><i style="width:${p}%"></i></span><span class="pnum">${esc(/%$/.test(t) || !isNum(t) ? t : p + "%")}</span>`;
   }
   return esc(fmt(t)).replace(/\n/g, "<br>");
 }
-// 런칭일·오늘에 따라 바뀌는 칸: 지연(채널별·마케팅 세부 분류별), 주간 시작·종료
+// 표마다 한 줄에 해당하는 업무 (엑셀 COUNTIFS 조건): 분야 = 런칭 단계, 세부 분류 = 마케팅의 세부 분류, 채널 = 채널 / 유형
+function rowTasks(b, key) {
+  switch (b.columns[0]) {
+    case "분야": return D.tasks.filter((t) => t.stage === key);
+    case "세부 분류": return D.tasks.filter((t) => t.part === "마케팅" && t.sub === key);
+    case "채널": return D.tasks.filter((t) => t.channel === key);
+    default: return null;
+  }
+}
+// 상태·런칭일·오늘에 따라 바뀌는 칸을 엑셀 수식 그대로 다시 계산
+//  대상(제외 뺌), 대기~제외, 완료율, 핵심 잔여, 지연, 주간 시작·종료, 착수·마감·미완료. 합계 줄은 위 줄들의 합
 function liveRow(b, r, isTotal) {
   const out = r.slice();
   const key = cellText(r[0]);
-  const ci = b.columns.indexOf("지연");
-  if (ci > 0) {
-    if (LAUNCH === null) out[ci] = "미정";
-    else if (b.columns[0] === "채널") out[ci] = isTotal ? "" : String(delayed((t) => t.channel === key));
-    else if (b.columns[0] === "세부 분류") out[ci] = String(isTotal ? delayed((t) => t.part === "마케팅" && b.rows.some((x) => cellText(x[0]) === t.sub)) : delayed((t) => t.part === "마케팅" && t.sub === key));
+  const set = (name, v) => { const i = b.columns.indexOf(name); if (i > 0) out[i] = String(v); };
+  const list = rowTasks(b, null) === null ? null : isTotal ? b.rows.flatMap((x) => rowTasks(b, cellText(x[0]))) : rowTasks(b, key);
+  if (list) {
+    const n = (f) => list.filter(f).length;
+    set("대상", n(active));
+    STATUSES.forEach((s) => set(s, n((t) => t.status === s)));
+    set("완료율", rate(n((t) => t.status === "완료"), n(active)));
+    set("핵심 잔여", n((t) => active(t) && t.status !== "완료" && t.prio === "핵심"));
+    set("지연", LAUNCH === null ? "미정" : b.columns[0] === "채널" && isTotal ? "" : n((t) => sched(t) === "지연"));
+  }
+  if (b.weeks && (isTotal || isNum(key))) {
+    const weeks = new Set(b.rows.map((x) => cellText(x[0])).filter(isNum).map(Number));
+    const hit = (v) => isNum(v) && (isTotal ? weeks.has(+v) : +v === +key);
+    const L = D.tasks.filter(active);
+    set("착수", L.filter((t) => hit(t.sw)).length);
+    set("마감", L.filter((t) => hit(t.ew)).length);
+    set("미완료", L.filter((t) => hit(t.ew) && t.status !== "완료").length);
   }
   let now = false;
   const si = b.columns.indexOf("주간 시작"), ei = b.columns.indexOf("주간 종료");
@@ -268,9 +417,9 @@ function notesBlock(b) {
 function kpiCard(k) {
   if (k.dyn === "launch") {
     return `<div class="kpi kpi-input"><label class="kpi-label" for="launchInput">${esc(k.label)}</label>
-      <div class="date-row"><input type="date" id="launchInput" min="2000-01-01" max="2099-12-31" value="${LAUNCH === null ? "" : dstr(LAUNCH)}">
+      <div class="date-row"><input type="date" id="launchInput" min="2000-01-01" max="2099-12-31" value="${LAUNCH === null ? "" : dstr(LAUNCH)}"${canEdit() ? "" : " disabled"}>
       <button type="button" id="launchClear" class="clear"${LAUNCH === null ? " hidden" : ""}>지우기</button></div>
-      <span class="kpi-sub" id="launchMsg">이 기기에 저장됩니다</span></div>`;
+      <span class="kpi-sub" id="launchMsg">${esc(launchNote())}</span></div>`;
   }
   const r = k.dyn ? dyn(k.dyn) : { v: k.value };
   return `<div class="kpi${r.alert ? " alert" : ""}"><span class="kpi-label">${esc(k.label)}</span><b class="kpi-value${String(r.v).length > 10 ? " long" : ""}"${k.dyn ? ` data-dyn="${k.dyn}"` : ""}>${r.v === "" ? '<span class="empty">–</span>' : esc(fmt(r.v))}</b>${k.sub ? `<span class="kpi-sub">${esc(k.sub)}</span>` : ""}</div>`;
@@ -302,11 +451,12 @@ function refreshLive() {
 }
 // 날짜를 고르는 즉시(input) 반영, 지우거나 잘못 넣은 값은 칸을 벗어날 때(change) 처리
 function applyLaunch(v, final) {
+  if (!canEdit()) return;
   if (v && !dnum(v)) { if (final) $("launchMsg").textContent = "2000년 이후 날짜를 연도까지 넣어 주세요"; return; }
   if (!v && !final) return;
   const before = LAUNCH;
   setLaunch(v);
-  $("launchMsg").textContent = "이 기기에 저장됩니다";
+  $("launchMsg").textContent = launchNote();
   $("launchClear").hidden = LAUNCH === null;
   if (LAUNCH !== before) refreshLive();
 }
@@ -314,6 +464,7 @@ $("view").addEventListener("input", (e) => { if (e.target.id === "launchInput") 
 $("view").addEventListener("change", (e) => { if (e.target.id === "launchInput") applyLaunch(e.target.value, true); });
 $("view").addEventListener("click", (e) => {
   if (e.target.closest("#launchClear")) {
+    if (!canEdit()) return;
     setLaunch("");
     $("launchInput").value = "";
     $("launchClear").hidden = true;
@@ -335,7 +486,7 @@ const TCOLS = [
   { k: "item", t: "실행 항목", w: 142, f: "text", sticky: true },
   { k: "sw", t: "착수 주", w: 56, f: "sel", num: true },
   { k: "ew", t: "마감 주", w: 56, f: "sel", num: true },
-  { k: "status", t: "상태", w: 52, f: "sel" },
+  { k: "status", t: "상태", w: 60, f: "sel" },
   { k: "owner", t: "담당", w: 58, f: "sel" },
   { k: "sd", t: "시작 D", w: 52, f: "sel", num: true },
   { k: "ed", t: "마감 D", w: 52, f: "sel", num: true },
@@ -344,7 +495,7 @@ const TCOLS = [
   { k: "sched", t: "일정", w: 64, f: "sel" },
   { k: "prio", t: "우선도", w: 52, f: "sel" },
   { k: "channel", t: "채널 / 유형", w: 66, f: "sel" },
-  { k: "done", t: "완료 기준", w: 160, f: "text" },
+  { k: "done", t: "완료 기준", w: 152, f: "text" },
   { k: "memo", t: "메모 / 증빙", w: 76, f: "text" },
   { k: "stage", t: "런칭 단계", w: 78, f: "sel", allOnly: true },
   { k: "kind", t: "반영 구분", w: 56, f: "sel" },
@@ -370,11 +521,12 @@ function taskMatch(t, f, stage = f.stage) {
 }
 const filtering = () => Object.values(F.tasks.cols).some(Boolean);
 
-// 런칭 단계 탭 머리말: 엑셀 "분야별 진행 상황" 표의 대상·완료율·핵심 잔여·완료 기준
+// 런칭 단계 탭 머리말: 엑셀 "분야별 진행 상황" 표의 대상·완료율·핵심 잔여·완료 기준 (상태에 따라 다시 계산)
 function stageRow(stage) {
   const b = D.tabs.find((t) => t.id === "overview").blocks.find((x) => x.progress && x.columns[0] === "분야");
   const r = stage ? b.rows.find((x) => cellText(x[0]) === stage) : b.total;
-  const col = (name) => (r ? cellText(r[b.columns.indexOf(name)]) : "");
+  const cells = r ? liveRow(b, r, !stage).cells : [];
+  const col = (name) => (r ? cellText(cells[b.columns.indexOf(name)]) : "");
   return { total: col("대상"), rate: col("완료율"), core: col("핵심 잔여"), goal: stage ? col("분야별 완료 기준") : "" };
 }
 function stageKey(stage) { return stage ? stage.slice(0, 2) : "all"; }
@@ -401,6 +553,13 @@ function renderTasks(tab, el) {
     if (!e.target.closest("#fClear")) return;
     Object.keys(f.cols).forEach((k) => (f.cols[k] = ""));
     renderStage();
+  });
+  // 상태 버튼: 한 번 누르면 바로 바뀌고 저장. 그 줄과 단계 탭·머리말 숫자만 고쳐서 보던 자리가 그대로
+  $("tList").addEventListener("click", (e) => {
+    const b = e.target.closest(".stsel button");
+    if (!b) return;
+    const t = D.tasks.find((x) => x.row === +b.closest("tr").dataset.row);
+    changeStatus(t, b.dataset.st);
   });
   let timer;
   $("tList").addEventListener("change", (e) => {
@@ -433,6 +592,7 @@ function renderStage() {
   const width = cols.reduce((a, c) => a + c.w, 0);
   const opts = (c) => {
     if (c.f === "has") return ["있음", "없음"].map((v) => [v, v]);
+    if (c.k === "status") return STATUSES.map((v) => [v, v]); // 상태는 바뀌므로 엑셀 목록 5개를 늘 보여 줌
     let vals = uniq(scope.map((t) => String(tval(t, c.k))));
     if (c.num) vals.sort((a, b) => a - b);
     else if (c.k === "sdate" || c.k === "edate") vals.sort();
@@ -456,8 +616,12 @@ function renderStage() {
 
 // 필터를 바꿀 때: 탭 개수, 머리말, 줄만 다시 그림
 function refreshRows() {
+  renderStabs();
+  renderHead();
+  renderBody();
+}
+function renderStabs() {
   const f = F.tasks, on = filtering();
-  // 단계 탭
   $("sTabs").innerHTML = [...stageList(), ""].map((st) => {
     const all = D.tasks.filter((t) => !st || t.stage === st);
     const n = on ? all.filter((t) => taskMatch(t, f, st)).length : all.length;
@@ -466,47 +630,78 @@ function refreshRows() {
   }).join("");
   const bar = $("sTabs"), cur = bar.querySelector('[aria-selected="true"]');
   if (cur && (cur.offsetLeft < bar.scrollLeft || cur.offsetLeft + cur.offsetWidth > bar.scrollLeft + bar.clientWidth)) bar.scrollLeft = cur.offsetLeft - 24;
-
-  // 머리말
-  const list = D.tasks.filter((t) => taskMatch(t, f));
-  const st = stageRow(f.stage), rate = parseFloat(st.rate) || 0;
+}
+function renderHead() {
+  const f = F.tasks, on = filtering();
+  const n = on ? D.tasks.filter((t) => taskMatch(t, f)).length : 0;
+  const st = stageRow(f.stage), pct = parseFloat(st.rate) || 0;
   $("sHead").innerHTML = `<div class="spanel-title">${f.stage ? `<span class="spanel-no">${esc(f.stage.slice(0, 2))}</span>` : ""}<h3>${esc(f.stage ? f.stage.slice(3) : "전체 단계")}</h3></div>
     ${st.goal ? `<p class="spanel-goal"><span class="lbl">완료 기준</span>${esc(st.goal)}</p>` : ""}
     <div class="spanel-stats">
       <span><b>${esc(st.total)}</b>개 업무</span>
       <span>핵심 잔여 <b>${esc(st.core)}</b></span>
-      <span class="spanel-rate">완료율 <span class="pbar"><i style="width:${rate}%"></i></span><b>${esc(st.rate)}</b></span>
-      ${on ? `<span class="hit">조건에 맞는 업무 <b>${list.length}</b>개</span><button type="button" id="fClear" class="clear">필터 지우기</button>` : ""}
+      <span class="spanel-rate">완료율 <span class="pbar"><i style="width:${pct}%"></i></span><b>${esc(st.rate)}</b></span>
+      ${on ? `<span class="hit">조건에 맞는 업무 <b>${n}</b>개</span><button type="button" id="fClear" class="clear">필터 지우기</button>` : ""}
     </div>`;
-
-  // 줄 (엑셀 순서 그대로, 부문이 바뀌는 곳에 굵은 선)
-  const cols = visibleCols();
-  const q = (k) => (TCOL[k].f === "text" ? f.cols[k] : "");
-  const cell = (t, c) => {
-    const v = tval(t, c.k);
-    if (v === "") return "";
-    switch (c.k) {
-      case "item": return mark(v, q("item"));
-      case "sw": case "ew": return esc(wk(v));
-      case "sd": case "ed": return esc(dd(v));
-      case "sdate": case "edate": return `<span class="dt" title="${esc(v)}"><small>${esc(v.slice(0, 4))}</small>${esc(v.slice(5))}</span>`;
-      case "sched": return SCHED_CLS[v] ? chip(v, SCHED_CLS[v]) : esc(v);
-      case "status": return chip(v);
-      case "prio": return chip(v, PRIO_CLS[v]);
-      case "kind": return v === "기존" ? `<span class="muted">${esc(v)}</span>` : chip(v, KIND_CLS[v]);
-      case "orig": return chip(v, STATUS_CLS[v] || "");
-      case "ref": return t.refRow ? `<button type="button" class="ref" data-row="${t.refRow}" title="플랜 대조 ${esc(v)}행 보기">${esc(v)}</button>` : esc(v);
-      case "done": return mark(v.replace(/\s*\n\s*/g, " "), q("done"));
-      case "memo": return rich(v);
-      default: return esc(v);
-    }
-  };
+}
+// 상태 칸: 엑셀 목록 5개를 세로로. 고른 것은 업무별 일정 막대와 같은 색
+const statusPicker = (t) => `<div class="stsel" role="group" aria-label="${esc(t.item)} 상태">${STATUSES.map((s) =>
+  `<button type="button" data-st="${esc(s)}" aria-pressed="${t.status === s}">${esc(s)}</button>`).join("")}</div>`;
+function taskCell(t, c) {
+  const f = F.tasks, q = (k) => (TCOL[k].f === "text" ? f.cols[k] : "");
+  if (c.k === "status") return statusPicker(t);
+  const v = tval(t, c.k);
+  if (v === "") return "";
+  switch (c.k) {
+    case "item": return mark(v, q("item"));
+    case "sw": case "ew": return esc(wk(v));
+    case "sd": case "ed": return esc(dd(v));
+    case "sdate": case "edate": return `<span class="dt" title="${esc(v)}"><small>${esc(v.slice(0, 4))}</small>${esc(v.slice(5))}</span>`;
+    case "sched": return SCHED_CLS[v] ? chip(v, SCHED_CLS[v]) : esc(v);
+    case "prio": return chip(v, PRIO_CLS[v]);
+    case "kind": return v === "기존" ? `<span class="muted">${esc(v)}</span>` : chip(v, KIND_CLS[v]);
+    case "orig": return chip(v, STATUS_CLS[v] || "");
+    case "ref": return t.refRow ? `<button type="button" class="ref" data-row="${t.refRow}" title="플랜 대조 ${esc(v)}행 보기">${esc(v)}</button>` : esc(v);
+    case "done": return mark(v.replace(/\s*\n\s*/g, " "), q("done"));
+    case "memo": return rich(v);
+    default: return esc(v);
+  }
+}
+// 줄 (엑셀 순서 그대로, 부문이 바뀌는 곳에 굵은 선)
+function renderBody() {
+  const f = F.tasks, cols = visibleCols();
+  const list = D.tasks.filter((t) => taskMatch(t, f));
   let prev = null;
   $("tBody").innerHTML = list.length ? list.map((t) => {
     const sep = prev !== null && t.part !== prev;
     prev = t.part;
-    return `<tr${sep ? ' class="sep"' : ""}>${cols.map((c) => `<td class="c-${c.k}${c.sticky ? " stick" : ""}">${cell(t, c)}</td>`).join("")}</tr>`;
+    return `<tr data-row="${t.row}"${sep ? ' class="sep"' : ""}>${cols.map((c) => `<td class="c-${c.k}${c.sticky ? " stick" : ""}">${taskCell(t, c)}</td>`).join("")}</tr>`;
   }).join("") : `<tr><td colspan="${cols.length}" class="none">조건에 맞는 업무가 없어요.</td></tr>`;
+}
+// 상태를 바꾸면: 그 줄의 상태·일정 칸, 단계 탭 숫자, 머리말(대상·핵심 잔여·완료율)만 고침.
+// 필터가 걸려 있어도 방금 누른 줄은 사라지지 않게 그대로 둠 (다음에 필터를 만지면 다시 거름)
+function afterStatus(t) {
+  if (!curTab || curTab.id !== "tasks" || !$("tBody")) return;
+  const tr = $("tBody").querySelector(`tr[data-row="${t.row}"]`);
+  if (tr) {
+    tr.querySelectorAll(".stsel button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.st === t.status));
+    const sc = tr.querySelector("td.c-sched");
+    if (sc) sc.innerHTML = taskCell(t, TCOL.sched);
+  }
+  renderStabs();
+  renderHead();
+}
+async function changeStatus(t, st) {
+  if (!t || t.status === st || !STATUSES.includes(st)) return;
+  if (!canEdit()) {
+    toast(SYNC.mode === "wait" ? "저장된 상태를 불러오는 중이에요. 잠시 후 다시 눌러 주세요" : "연결이 안 돼서 바꿀 수 없어요. 인터넷 연결을 확인해 주세요", true);
+    return;
+  }
+  const prev = t.status;
+  t.status = st;
+  afterStatus(t);
+  const ok = await saveStatus(t);
+  if (!ok && t.status === st) { t.status = prev; afterStatus(t); } // 저장 실패 → 원래대로
 }
 
 function bindFilters(f, map, rerender) {
@@ -532,12 +727,14 @@ $("view").addEventListener("click", (e) => {
 /* ── 업무별 일정 (엑셀: 실행 항목 / 착수 / 마감 / 상태 / 기간 점검 / -18 ~ +5주, 막대 색 = 상태) ── */
 const GSTATUS = { 대기: ["#BBD5E2", "#233B50"], "진행 중": ["#3477A6", "#fff"], 보류: ["#BF593C", "#fff"], 완료: ["#2B806C", "#fff"], 제외: ["#E3E7E9", "#647481"] };
 const G_LO = -18, G_HI = 5;
+// 엑셀 업무별 일정 6행: 상태별 업무 수
+const gcounts = (tab) => `<span class="lbl">${esc(tab.countLabel || "상태별 업무 수")}</span>${STATUSES.map((st) =>
+  `<span class="gc"><i style="background:${GSTATUS[st][0]}"></i>${esc(st)} <b>${D.tasks.filter((t) => t.status === st).length}</b></span>`).join("")}`;
+function refreshGantt() { $("gCounts").innerHTML = gcounts(curTab); renderGanttList(); }
 function renderGantt(tab, el) {
   const f = F.gantt;
-  const counts = Object.keys(GSTATUS).map((st) => [st, D.tasks.filter((t) => t.status === st).length]);
   el.innerHTML = `${notesBlock({ items: tab.notes })}
-    <div class="gcounts"><span class="lbl">${esc(tab.countLabel || "상태별 업무 수")}</span>${counts.map(([st, n]) =>
-      `<span class="gc"><i style="background:${GSTATUS[st][0]}"></i>${esc(st)} <b>${n}</b></span>`).join("")}</div>
+    <div class="gcounts" id="gCounts">${gcounts(tab)}</div>
     <div class="filters">
       ${select("gStage", "런칭 단계", stageList(), f.stage)}
       ${select("gPrio", "우선도", ["핵심", "실행", "선택"], f.prio)}
