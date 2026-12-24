@@ -161,7 +161,7 @@ function setMode(m) {
   const msg = $("launchMsg"), inp = $("launchInput");
   if (msg) msg.textContent = launchNote();
   if (inp) inp.disabled = !canEdit();
-  document.querySelectorAll("[data-inv]").forEach((el) => (el.disabled = !canEdit()));
+  document.querySelectorAll("[data-inv], [data-invk]").forEach((el) => (el.disabled = !canEdit()));
   if ($("allocSave")) $("allocSave").textContent = valuesNote();
   if (m === "local" && !SYNC.told) { SYNC.told = true; toast("저장 기능이 연결되기 전이라, 바꾼 내용은 이 기기에만 저장돼요"); }
 }
@@ -467,15 +467,17 @@ function kpisBlock(b) {
   return `<section class="block">${b.title ? `<h3>${esc(b.title)}</h3>` : ""}<div class="kpis">${b.items.map(kpiCard).join("")}</div>
     ${b.link ? `<button type="button" class="golaunch">${esc(b.link)} →</button>` : ""}</section>`;
 }
-/* ── 런칭 전 물량 배정 (제품 점검): 컬러별 누적 입고 + 배정 비율 → 수량
+/* ── 런칭 전 물량 배정 (제품 점검): 컬러별 누적 입고 → 수량
    엑셀 수식 그대로: 판매 가능 I = 누적 입고 − (불량~사은품), 미배정 K = 판매 가능 − 판매 배정, 점검 결과 L 단계 문구.
-   비율은 누적 입고 대비 %. 소수점 아래는 버리고, 비율 합이 100%면 남는 자투리는 판매 배정에 넣음 ── */
-const A_COLS = "BCDEFGHIJKL".split("");      // 엑셀 열 (품목 ~ 점검 결과)
-const A_PCT = ["D", "E", "F", "G", "H", "J"]; // 비율로 채우는 칸: 불량/격리, 촬영용, 체험용, 교환용, 사은품, 판매 배정
-const A_LESS = ["D", "E", "F", "G", "H"];     // 판매 가능에서 빼는 칸
+   불량/격리·체험용·교환용·사은품은 비율(누적 입고 대비 %, 소수점 아래 버림),
+   촬영용·판매 배정은 컬러별 개수. 미배정에 개수를 넣으면 판매 배정 = 판매 가능 − 미배정 으로 거꾸로 계산 ── */
+const A_COLS = "BCDEFGHIJKL".split("");  // 엑셀 열 (품목 ~ 점검 결과)
+const A_PCT = ["D", "F", "G", "H"];       // 비율(%)로 채우는 칸
+const A_CNT = ["E", "J"];                 // 컬러별 개수로 넣는 칸
+const A_LESS = ["D", "E", "F", "G", "H"]; // 판매 가능에서 빼는 칸
 const filled = (v) => v !== undefined && v !== null && String(v).trim() !== "";
 const pctOk = (v) => !filled(v) || (/^\d+(\.\d+)?$/.test(String(v).trim()) && +v <= 100);
-const stockOk = (v) => !filled(v) || /^\d+$/.test(String(v).trim());
+const stockOk = (v) => !filled(v) || /^\d+$/.test(String(v).trim()); // 엑셀 데이터 유효성: 0 이상의 정수
 const allocDef = () => D.tabs.find((t) => t.id === "product")?.blocks.find((b) => b.type === "alloc");
 function invDefault(name) {
   const m = /^inv:stock:(.+)$/.exec(name), c = m && allocDef()?.colors.find((x) => x.key === m[1]);
@@ -483,6 +485,7 @@ function invDefault(name) {
 }
 const invVal = (name) => (name in VALS ? VALS[name] : invDefault(name));
 const pctOf = (k) => invVal("inv:pct:" + k.toLowerCase());
+const cntName = (k, color) => `inv:cnt:${k.toLowerCase()}:${color}`;
 // 엑셀 L8
 const allocResult = (q) => (q.I === null ? "입고 내역 입력" : q.I < 0 ? "차감량 확인" : q.J === null ? "배정 수량 입력" : q.K < 0 ? "초과 배정" : q.I === 0 ? "판매 재고 없음" : q.K === 0 ? "배정 완료" : "잔량 확인");
 function allocFinish(q) {
@@ -495,46 +498,47 @@ function allocRows() {
   const b = allocDef();
   const P = Object.fromEntries(A_PCT.map((k) => [k, pctOf(k)]));
   const pOk = (k) => filled(P[k]) && pctOk(P[k]);
-  const full = A_PCT.every(pOk) && Math.abs(A_PCT.reduce((a, k) => a + +P[k], 0) - 100) < 1e-9;
   const rows = b.colors.map((c) => {
     const s = invVal("inv:stock:" + c.key);
     const q = { C: filled(s) && stockOk(s) ? +s : null };
     A_PCT.forEach((k) => (q[k] = q.C !== null && pOk(k) ? Math.floor((q.C * +P[k]) / 100 + 1e-9) : null));
-    allocFinish(q);
-    if (full && q.I !== null && q.I >= 0) { q.J = q.I; allocFinish(q); } // 비율 합 100% → 자투리까지 판매 배정
-    return { key: c.key, q };
+    A_CNT.forEach((k) => { const v = invVal(cntName(k, c.key)); q[k] = filled(v) && stockOk(v) ? +v : null; });
+    return { key: c.key, q: allocFinish(q) };
   });
   const sum = (k) => (rows.every((r) => r.q[k] !== null) ? rows.reduce((a, r) => a + r.q[k], 0) : null);
   const tq = { C: sum("C") };
-  A_PCT.forEach((k) => (tq[k] = sum(k)));
+  [...A_LESS, "J"].forEach((k) => (tq[k] = sum(k)));
   rows.push({ key: "total", q: allocFinish(tq) });
-  // 비율 줄: 판매 가능 % = 100 − (불량~사은품), 미배정 % = 100 − 전체
-  const less = A_LESS.every(pOk) ? 100 - A_LESS.reduce((a, k) => a + +P[k], 0) : null;
-  const left = A_PCT.every(pOk) ? 100 - A_PCT.reduce((a, k) => a + +P[k], 0) : null;
   const bad = A_PCT.some((k) => !pctOk(P[k]));
-  const hint = bad ? "0~100 사이 숫자로 넣어 주세요" : left !== null && left < 0 ? "비율 합이 100%를 넘어요" : left !== null ? `비율 합 ${+(100 - left).toFixed(2)}%` : "비율을 넣으면 수량이 채워져요";
-  return { rows, ratio: { I: less, K: left, hint, warn: bad || (left !== null && left < 0) || (less !== null && less < 0) } };
+  const anyP = A_PCT.some(pOk), tot = A_PCT.filter(pOk).reduce((a, k) => a + +P[k], 0);
+  const hint = bad ? "0~100 사이 숫자로 넣어 주세요" : tot > 100 ? "비율 합이 100%를 넘어요" : anyP ? `비율 합 ${+tot.toFixed(2)}%` : "비율을 넣으면 수량이 채워져요";
+  return { rows, ratio: { hint, warn: bad || tot > 100 } };
 }
 const nfmt = (n) => (n === null ? '<span class="empty">–</span>' : esc(n.toLocaleString("ko-KR")));
-const pfmt = (n) => (n === null ? '<span class="empty">–</span>' : esc(+n.toFixed(2) + "%"));
 function allocBlock(b) {
   const dis = canEdit() ? "" : " disabled";
-  const inp = (name, mode, label) => `<input type="text" inputmode="${mode}" autocomplete="off" data-inv="${name}" value="${esc(invVal("inv:" + name))}" aria-label="${esc(label)}"${dis}>`;
-  const cells = (from) => A_COLS.slice(from).map((k) => `<td class="${k === "L" ? "res" : "num"}" data-k="${k}"></td>`).join(""); // 1: 누적 입고부터, 2: 불량부터
+  const inp = (attr, val, mode, label) => `<input type="text" inputmode="${mode}" autocomplete="off" ${attr} value="${esc(val)}" aria-label="${esc(label)}"${dis}>`;
+  const colName = (k) => b.columns[A_COLS.indexOf(k)];
+  const td = (k, html, cls = "num") => `<td class="${cls}${html ? " inp" : ""}" data-k="${k}">${html}</td>`;
+  const ratioCell = (k) => A_PCT.includes(k)
+    ? td(k, `<span class="pct">${inp(`data-inv="pct:${k.toLowerCase()}"`, pctOf(k), "decimal", colName(k) + " 비율(%)")}<i>%</i></span>`)
+    : k === "C" ? `<td class="num muted">100%</td>`
+    : A_CNT.includes(k) || k === "K" ? `<td class="num"><span class="cnt-hint">↓ 개수 입력</span></td>`
+    : `<td class="${k === "L" ? "res" : "num"}" data-k="${k}"></td>`;
+  const colorCell = (c, k) => k === "C" ? td(k, inp(`data-inv="stock:${c.key}"`, invVal("inv:stock:" + c.key), "numeric", `${b.item} ${c.name} 누적 입고`))
+    : A_CNT.includes(k) ? td(k, inp(`data-inv="${cntName(k, c.key).slice(4)}"`, invVal(cntName(k, c.key)), "numeric", `${b.item} ${c.name} ${colName(k)} 개수`))
+    : k === "K" ? td(k, inp(`data-invk="${c.key}"`, "", "numeric", `${b.item} ${c.name} 미배정 개수`))
+    : `<td class="${k === "L" ? "res" : "num"}" data-k="${k}"></td>`;
   return `<section class="block alloc">${b.title ? `<h3>${esc(b.title)}</h3>` : ""}
     <div class="tbl-wrap"><table class="tbl alloc" id="allocTable">
       <thead><tr>${b.columns.map((c, i) => `<th class="${i > 0 && i < 10 ? "num" : ""}">${esc(c)}</th>`).join("")}</tr></thead>
       <tbody>
-        <tr class="ratio" data-row="ratio"><th scope="row">배정 비율<small>누적 입고 대비 %</small></th><td class="num muted">100%</td>
-          ${A_COLS.slice(2).map((k, i) => A_PCT.includes(k)
-            ? `<td class="num"><span class="pct">${inp("pct:" + k.toLowerCase(), "decimal", b.columns[i + 2] + " 비율(%)")}<i>%</i></span></td>`
-            : `<td class="${k === "L" ? "res" : "num"}" data-k="${k}"></td>`).join("")}</tr>
-        ${b.colors.map((c) => `<tr data-row="${c.key}"><th scope="row">${esc(b.item)} <span class="chip col-${esc(c.key)}">${esc(c.name)}</span></th>
-          <td class="num">${inp("stock:" + c.key, "numeric", `${b.item} ${c.name} 누적 입고`)}</td>${cells(2)}</tr>`).join("")}
+        <tr class="ratio" data-row="ratio"><th scope="row">배정 비율<small>누적 입고 대비 %</small></th>${A_COLS.slice(1).map(ratioCell).join("")}</tr>
+        ${b.colors.map((c) => `<tr data-row="${c.key}"><th scope="row">${esc(b.item)} <span class="chip col-${esc(c.key)}">${esc(c.name)}</span></th>${A_COLS.slice(1).map((k) => colorCell(c, k)).join("")}</tr>`).join("")}
       </tbody>
-      <tfoot><tr class="total" data-row="total"><th scope="row">합계</th>${cells(1)}</tr></tfoot>
+      <tfoot><tr class="total" data-row="total"><th scope="row">합계</th>${A_COLS.slice(1).map((k) => `<td class="${k === "L" ? "res" : "num"}" data-k="${k}"></td>`).join("")}</tr></tfoot>
     </table></div>
-    <p class="alloc-msg">비율은 누적 입고 기준이에요. 소수점 아래는 버리고, 비율 합이 100%면 남는 수량은 판매 배정에 넣어요. <b id="allocSave">${esc(valuesNote())}</b></p>
+    <p class="alloc-msg">불량/격리·체험용·교환용·사은품은 누적 입고 대비 비율로 계산해요 (소수점 아래는 버림). 촬영용·판매 배정은 개수를 넣고, 미배정에 개수를 넣으면 판매 배정이 거꾸로 계산돼요. <b id="allocSave">${esc(valuesNote())}</b></p>
     ${notesBlock({ items: b.notes })}</section>`;
 }
 // 계산 칸만 다시 채움 (입력 중인 칸은 건드리지 않음)
@@ -543,20 +547,22 @@ function refreshAlloc() {
   if (!t) return;
   const { rows, ratio } = allocRows();
   rows.forEach(({ key, q }) => t.querySelectorAll(`tr[data-row="${key}"] td[data-k]`).forEach((td) => {
-    const k = td.dataset.k;
-    td.innerHTML = k === "L" ? esc(q.L) : nfmt(q[k]);
+    const k = td.dataset.k, kIn = td.querySelector("[data-invk]");
+    if (kIn) { if (document.activeElement !== kIn) { kIn.value = q.K === null ? "" : String(q.K); kIn.classList.remove("bad"); } }
+    else if (!td.querySelector("input")) td.innerHTML = k === "L" ? esc(q.L) : nfmt(q[k]);
     td.classList.toggle("alert", (k === "I" && q.I !== null && q.I < 0) || ((k === "K" || k === "L") && (q.L === "초과 배정" || q.L === "차감량 확인"))); // 엑셀 조건부 서식
   }));
-  t.querySelectorAll('tr[data-row="ratio"] td[data-k]').forEach((td) => {
-    const k = td.dataset.k;
-    td.innerHTML = k === "L" ? esc(ratio.hint) : pfmt(ratio[k]);
-    td.classList.toggle("alert", ratio.warn && (k === "L" || (ratio[k] !== null && ratio[k] < 0)));
-  });
+  const hint = t.querySelector('tr[data-row="ratio"] td[data-k="L"]');
+  if (hint) { hint.textContent = ratio.hint; hint.classList.toggle("alert", ratio.warn); }
   t.querySelectorAll("[data-inv]").forEach((el) => {
     if (document.activeElement === el) return;
     el.value = invVal("inv:" + el.dataset.inv);
     el.classList.remove("bad");
   });
+}
+function setInv(name, v, final) {
+  if (invVal(name) !== v) { VALS[name] = v; refreshAlloc(); saveValue(name); }
+  if (final) { flushValue(name); refreshAlloc(); }
 }
 function onInv(el, final) {
   if (!canEdit()) return;
@@ -564,12 +570,26 @@ function onInv(el, final) {
   const v = el.value.replace(/[,\s%]/g, "");
   const good = isPct ? pctOk(v) : stockOk(v);
   el.classList.toggle("bad", !good);
-  if (!good) { if (final) toast(isPct ? "비율은 0~100 사이 숫자로 넣어 주세요" : "재고는 0 이상의 정수로 넣어 주세요", true); return; }
-  if (invVal(name) !== v) { VALS[name] = v; refreshAlloc(); saveValue(name); }
-  if (final) flushValue(name);
+  if (!good) { if (final) toast(isPct ? "비율은 0~100 사이 숫자로 넣어 주세요" : "개수는 0 이상의 정수로 넣어 주세요", true); return; }
+  setInv(name, v, final);
 }
-$("view").addEventListener("input", (e) => { const el = e.target.closest("[data-inv]"); if (el) onInv(el, false); });
-$("view").addEventListener("change", (e) => { const el = e.target.closest("[data-inv]"); if (el) onInv(el, true); });
+// 미배정에 넣은 개수 → 판매 배정 = 판매 가능 − 미배정 (엑셀 K8 = I8 − J8 이 늘 맞게)
+function onInvK(el, final) {
+  if (!canEdit()) return;
+  const key = el.dataset.invk, v = el.value.replace(/[,\s]/g, "");
+  const q = allocRows().rows.find((r) => r.key === key).q;
+  let msg = stockOk(v) ? "" : "개수는 0 이상의 정수로 넣어 주세요", J = "";
+  if (!msg && filled(v)) {
+    if (q.I === null) msg = "판매 가능이 먼저 계산돼야 미배정을 넣을 수 있어요";
+    else if (+v > q.I) msg = "미배정은 판매 가능보다 클 수 없어요";
+    else J = String(q.I - +v);
+  }
+  el.classList.toggle("bad", !!msg);
+  if (msg) { if (final) toast(msg, true); return; }
+  setInv(cntName("J", key), J, final);
+}
+$("view").addEventListener("input", (e) => { const el = e.target.closest("[data-inv]"), k = e.target.closest("[data-invk]"); if (el) onInv(el, false); if (k) onInvK(k, false); });
+$("view").addEventListener("change", (e) => { const el = e.target.closest("[data-inv]"), k = e.target.closest("[data-invk]"); if (el) onInv(el, true); if (k) onInvK(k, true); });
 
 function blockHTML(b) { return b.type === "table" ? tableBlock(b) : b.type === "notes" ? notesBlock(b) : b.type === "kpis" ? kpisBlock(b) : b.type === "alloc" ? allocBlock(b) : ""; }
 function blocksHTML(blocks) { return blocks.map(blockHTML).join(""); }
